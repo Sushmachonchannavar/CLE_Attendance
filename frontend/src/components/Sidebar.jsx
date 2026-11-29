@@ -29,21 +29,21 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
 
     if (isPrincipal) {
         links.push({ name: 'Attendance', path: '/attendance', icon: MapPin });
-        links.push({ name: 'Staff Leave Requests', path: '/leave-requests', icon: Calendar });
-        links.push({ name: 'Staff OD Requests', path: '/od-requests', icon: FileText });
-        links.push({ name: 'Leave Requests', path: '/leaves', icon: Calendar });
-        links.push({ name: 'OD Requests', path: '/od', icon: FileText });
+        links.push({ name: 'Staff Leave Approvals', path: '/leave-requests', icon: Calendar });
+        links.push({ name: 'Staff OD Approvals', path: '/od-requests', icon: FileText });
+        links.push({ name: 'Apply My Leave', path: '/leaves', icon: Calendar });
+        links.push({ name: 'Apply My OD', path: '/od', icon: FileText });
         links.push({ name: 'Reports', path: '/reports', icon: BarChart });
         links.push({ name: 'Profile', path: '/profile', icon: User });
     } else if (isAdmin) {
-        links.push({ name: 'Staff Leave Requests', path: '/leave-requests', icon: Calendar });
-        links.push({ name: 'Staff OD Requests', path: '/od-requests', icon: FileText });
+        links.push({ name: 'Staff Leave Approvals', path: '/leave-requests', icon: Calendar });
+        links.push({ name: 'Staff OD Approvals', path: '/od-requests', icon: FileText });
         links.push({ name: 'Location Tracking', path: '/admin/tracking', icon: MapPin });
         links.push({ name: 'Reports', path: '/reports', icon: BarChart });
     } else {
         links.push({ name: 'Attendance', path: '/attendance', icon: MapPin });
-        links.push({ name: 'Leave Requests', path: '/leaves', icon: Calendar });
-        links.push({ name: 'OD Requests', path: '/od', icon: FileText });
+        links.push({ name: 'My Leave Applications', path: '/leaves', icon: Calendar });
+        links.push({ name: 'My OD Applications', path: '/od', icon: FileText });
     }
 
     // Always offer Mobile App download link

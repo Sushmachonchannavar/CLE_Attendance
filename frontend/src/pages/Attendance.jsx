@@ -118,26 +118,26 @@ const Attendance = () => {
                                         const badge = getStatusBadge(record.is_late, record.status);
                                         return (
                                             <tr key={record.id} className="hover:bg-slate-50/70 transition-colors">
-                                                <td className="px-5 py-4 text-sm font-bold text-slate-800">
+                                                <td className="px-5 py-4 text-sm font-bold text-slate-800 whitespace-nowrap align-middle">
                                                     {record.date}
                                                 </td>
-                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700">
+                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700 whitespace-nowrap align-middle">
                                                     {record.punch_in_time || '—'}
                                                 </td>
-                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700">
+                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700 whitespace-nowrap align-middle">
                                                     {record.punch_out_time ? (
                                                         <span>{record.punch_out_time}</span>
                                                     ) : (
                                                         <span className="text-amber-600 font-medium italic text-xs bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">In Progress</span>
                                                     )}
                                                 </td>
-                                                <td className="px-5 py-4 text-xs font-mono text-slate-600">
+                                                <td className="px-5 py-4 text-xs font-mono text-slate-600 whitespace-nowrap align-middle">
                                                     <div>In: {formatDistance(record.distance)}</div>
                                                     {record.punch_out_time && (
                                                         <div className="text-slate-400">Out: {formatDistance(record.distance_out)}</div>
                                                     )}
                                                 </td>
-                                                <td className="px-5 py-4 text-sm">
+                                                <td className="px-5 py-4 text-sm whitespace-nowrap align-middle">
                                                     <span className={`inline-block px-3 py-1 text-[11px] font-extrabold uppercase rounded-full border ${badge.class}`}>
                                                         {badge.label}
                                                     </span>

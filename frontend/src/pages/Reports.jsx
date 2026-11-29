@@ -218,10 +218,10 @@ const Reports = () => {
                             <tbody className="divide-y divide-slate-100">
                                 {reportData.map((row, index) => (
                                     <tr key={index} className="hover:bg-slate-50/70 transition-colors">
-                                        <td className="px-5 py-4 text-sm font-bold text-slate-800">{row.name}</td>
+                                        <td className="px-5 py-4 text-sm font-bold text-slate-800 whitespace-nowrap align-middle">{row.name}</td>
                                         {activeTab === 'daily' ? (
                                             <>
-                                                <td className="px-5 py-4 text-sm">
+                                                <td className="px-5 py-4 text-sm whitespace-nowrap align-middle">
                                                     <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase ${
                                                         row.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                                                         row.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
@@ -231,17 +231,17 @@ const Reports = () => {
                                                         {row.status}
                                                     </span>
                                                 </td>
-                                                <td className="px-5 py-4 text-sm font-medium text-slate-700">{row.punch_in || '—'}</td>
-                                                <td className="px-5 py-4 text-sm font-medium text-slate-700">{row.punch_out || '—'}</td>
-                                                <td className="px-5 py-4 text-xs text-slate-500 max-w-xs truncate">
+                                                <td className="px-5 py-4 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{row.punch_in || '—'}</td>
+                                                <td className="px-5 py-4 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{row.punch_out || '—'}</td>
+                                                <td className="px-5 py-4 text-xs text-slate-500 max-w-xs truncate align-middle">
                                                     {row.status === 'leave' ? row.leave_reason : row.status === 'od' ? row.od_purpose : row.location || 'Inside Campus'}
                                                 </td>
                                             </>
                                         ) : (
                                             <>
-                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700">{row.date}</td>
-                                                <td className="px-5 py-4 text-sm font-medium text-slate-700">{row.punch_in_time || '—'}</td>
-                                                <td className="px-5 py-4 text-sm font-medium text-slate-700">{row.punch_out_time || '—'}</td>
+                                                <td className="px-5 py-4 text-sm font-semibold text-slate-700 whitespace-nowrap align-middle">{row.date}</td>
+                                                <td className="px-5 py-4 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{row.punch_in_time || '—'}</td>
+                                                <td className="px-5 py-4 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{row.punch_out_time || '—'}</td>
                                             </>
                                         )}
                                     </tr>

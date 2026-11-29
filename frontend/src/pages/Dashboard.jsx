@@ -340,7 +340,7 @@ const Dashboard = () => {
                 /* ----------------- PRINCIPAL DASHBOARD ----------------- */
                 <div className="space-y-8">
                     {/* Summary Cards Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 sm:gap-4">
                         {/* Total Staff */}
                         <div
                             role="button"
@@ -350,10 +350,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('total_staff')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-blue-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
                                 <Users className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{totalStaffPrincipal}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Total Staff">Total Staff</div>
                             </div>
@@ -368,10 +368,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('present_today')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-emerald-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
                                 <ClipboardCheck className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{presentStaffPrincipal}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title={isSelectedDateToday ? 'Present Today' : `Present (${selectedDate})`}>
                                     {isSelectedDateToday ? 'Present Today' : `Present (${selectedDate})`}
@@ -388,10 +388,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('absent_today')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-rose-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
                                 <ClipboardX className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{absentStaffPrincipal}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title={isSelectedDateToday ? 'Absent Today' : `Absent (${selectedDate})`}>
                                     {isSelectedDateToday ? 'Absent Today' : `Absent (${selectedDate})`}
@@ -408,10 +408,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('pending_leaves')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-amber-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
                                 <FileClock className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{pendingLeavesPrincipal}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Pending Leaves">Pending Leaves</div>
                             </div>
@@ -426,10 +426,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('pending_ods')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-indigo-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
                                 <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{pendingODsPrincipal}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Pending ODs">Pending ODs</div>
                             </div>
@@ -526,19 +526,19 @@ const Dashboard = () => {
                                     <table className="min-w-full leading-normal border-collapse">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Name</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Department</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl">Punch In</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Name</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Department</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Punch In</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
                                             {displayedStaffReport.map((staff, idx) => (
                                                 <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">{staff.name}</td>
-                                                    <td className="px-4 py-3 text-sm text-slate-500">{staff.department}</td>
-                                                    <td className="px-4 py-3 text-sm">
-                                                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase ${
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">{staff.name}</td>
+                                                    <td className="px-4 py-3.5 text-sm text-slate-500 whitespace-nowrap align-middle">{staff.department}</td>
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
                                                             staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                                                             staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
                                                             staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
@@ -547,7 +547,7 @@ const Dashboard = () => {
                                                             {staff.status}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm text-slate-600 font-medium">{staff.punch_in || '—'}</td>
+                                                    <td className="px-4 py-3.5 text-sm text-slate-600 font-semibold whitespace-nowrap align-middle">{staff.punch_in || '—'}</td>
                                                 </tr>
                                             ))}
                                             {displayedStaffReport.length === 0 && (
@@ -763,7 +763,7 @@ const Dashboard = () => {
                 /* ----------------- ADMIN DASHBOARD ----------------- */
                 <div className="space-y-8">
                     {/* Summary Cards Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 sm:gap-4">
                         {/* Total Staff */}
                         <div
                             role="button"
@@ -773,10 +773,10 @@ const Dashboard = () => {
                             onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('total_staff')}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-blue-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
-                            <div className="p-3 sm:p-3.5 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
                                 <Users className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{totalStaffAdmin}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Total Staff">Total Staff</div>
                             </div>
@@ -784,10 +784,10 @@ const Dashboard = () => {
 
                         {/* Pending Leave Requests */}
                         <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
-                            <div className="p-3 sm:p-3.5 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
                                 <FileClock className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{pendingLeavesAdmin}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Pending Leaves">Pending Leaves</div>
                             </div>
@@ -795,10 +795,10 @@ const Dashboard = () => {
 
                         {/* Pending OD Requests */}
                         <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
-                            <div className="p-3 sm:p-3.5 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
                                 <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{pendingODsAdmin}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Pending ODs">Pending ODs</div>
                             </div>
@@ -806,10 +806,10 @@ const Dashboard = () => {
 
                         {/* Approved Requests */}
                         <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
-                            <div className="p-3 sm:p-3.5 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
                                 <ClipboardCheck className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{approvedRequestsAdmin}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Approved">Approved</div>
                             </div>
@@ -817,10 +817,10 @@ const Dashboard = () => {
 
                         {/* Rejected Requests */}
                         <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
-                            <div className="p-3 sm:p-3.5 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
                                 <ClipboardX className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center">
                                 <h4 className="text-2xl font-black text-slate-800 leading-none">{rejectedRequestsAdmin}</h4>
                                 <div className="text-[11px] sm:text-xs text-slate-500 font-bold uppercase tracking-wider mt-1.5 whitespace-nowrap truncate" title="Rejected">Rejected</div>
                             </div>
@@ -840,7 +840,7 @@ const Dashboard = () => {
                                     <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-3">
                                         <Calendar className="w-5 h-5" />
                                     </div>
-                                    <h5 className="font-bold text-base text-slate-800 group-hover:text-blue-600 transition-colors">Leave Requests</h5>
+                                    <h5 className="font-bold text-base text-slate-800 group-hover:text-blue-600 transition-colors">Staff Leave Approvals</h5>
                                     <p className="text-xs text-slate-500 mt-1 leading-relaxed">Review and manage staff leave applications.</p>
                                 </div>
                                 <div className="mt-auto pt-3 flex items-center text-xs font-bold text-blue-600 gap-1 self-end group-hover:gap-2 transition-all">
@@ -854,7 +854,7 @@ const Dashboard = () => {
                                     <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
                                         <BookOpen className="w-5 h-5" />
                                     </div>
-                                    <h5 className="font-bold text-base text-slate-800 group-hover:text-blue-600 transition-colors">OD Requests</h5>
+                                    <h5 className="font-bold text-base text-slate-800 group-hover:text-blue-600 transition-colors">Staff OD Approvals</h5>
                                     <p className="text-xs text-slate-500 mt-1 leading-relaxed">Review and authorize on-duty request submissions.</p>
                                 </div>
                                 <div className="mt-auto pt-3 flex items-center text-xs font-bold text-blue-600 gap-1 self-end group-hover:gap-2 transition-all">
@@ -1022,41 +1022,46 @@ const Dashboard = () => {
                         <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex-1">
                             {/* 1. TOTAL STAFF TABLE */}
                             {activeCardModal === 'total_staff' && (
-                                <div className="overflow-x-auto">
+                                <div className="overflow-x-auto custom-scrollbar">
                                     <table className="min-w-full leading-normal border-collapse" data-testid="modal-total-staff-table">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Contact</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Department / Role</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Registration Date</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Today's Status</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Punch In</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Punch Out</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Contact</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Department / Role</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Registration Date</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Today's Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Punch In</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Punch Out</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
                                             {staffReport.map((staff, idx) => (
                                                 <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                        <div>{staff.name}</div>
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                        <div className="font-bold text-slate-900">{staff.name}</div>
                                                         <div className="text-xs text-slate-400 font-normal">{staff.employee_id || '—'}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">
+                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
                                                         <div className="flex items-center gap-1.5">
-                                                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                                                            {staff.phone || '—'}
+                                                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                            <span>{staff.phone || '—'}</span>
                                                         </div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">
-                                                        <div>{staff.designation || 'Faculty Member'}</div>
+                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
+                                                        <div className="font-semibold text-slate-700">{staff.designation || 'Faculty Member'}</div>
                                                         <div className="text-slate-400">{staff.department || 'Academic'}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">
-                                                        {staff.created_at ? new Date(staff.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '16 Nov 2026'}
+                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
+                                                        <div className="font-semibold text-slate-700">
+                                                            {staff.created_at ? new Date(staff.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '16 Nov 2026'}
+                                                        </div>
+                                                        <div className="text-slate-400 text-[11px]">
+                                                            {staff.created_at ? new Date(staff.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}
+                                                        </div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm">
-                                                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase ${
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
                                                             staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                                                             staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
                                                             staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
@@ -1065,8 +1070,8 @@ const Dashboard = () => {
                                                             {staff.status}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">{staff.punch_in || '—'}</td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600 text-right">{staff.punch_out || '—'}</td>
+                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">{staff.punch_in || '—'}</td>
+                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">{staff.punch_out || '—'}</td>
                                                 </tr>
                                             ))}
                                             {staffReport.length === 0 && (
@@ -1081,39 +1086,39 @@ const Dashboard = () => {
 
                             {/* 2. PRESENT TODAY TABLE */}
                             {activeCardModal === 'present_today' && (
-                                <div className="overflow-x-auto">
+                                <div className="overflow-x-auto custom-scrollbar">
                                     <table className="min-w-full leading-normal border-collapse" data-testid="modal-present-staff-table">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Contact</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Punch In</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Punch Out</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Contact</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Punch In</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Punch Out</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
                                             {staffReport.filter(u => u.status === 'present' || u.status === 'late').map((staff, idx) => (
                                                 <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                        <div>{staff.name}</div>
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                        <div className="font-bold text-slate-900">{staff.name}</div>
                                                         <div className="text-xs text-slate-400 font-normal">{staff.department || 'Academic'}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">
+                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
                                                         <div className="flex items-center gap-1.5">
-                                                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                                                            {staff.phone || '—'}
+                                                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                            <span>{staff.phone || '—'}</span>
                                                         </div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm">
-                                                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase ${
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
                                                             staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                                                         }`}>
                                                             {staff.status}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-bold text-emerald-700">{staff.punch_in || '—'}</td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600 text-right">{staff.punch_out || '—'}</td>
+                                                    <td className="px-4 py-3.5 text-xs font-bold text-emerald-700 whitespace-nowrap align-middle">{staff.punch_in || '—'}</td>
+                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">{staff.punch_out || '—'}</td>
                                                 </tr>
                                             ))}
                                             {staffReport.filter(u => u.status === 'present' || u.status === 'late').length === 0 && (
@@ -1128,31 +1133,31 @@ const Dashboard = () => {
 
                             {/* 3. ABSENT TODAY TABLE */}
                             {activeCardModal === 'absent_today' && (
-                                <div className="overflow-x-auto">
+                                <div className="overflow-x-auto custom-scrollbar">
                                     <table className="min-w-full leading-normal border-collapse" data-testid="modal-absent-staff-table">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Department</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Contact</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Department</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Contact</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Status</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
                                             {staffReport.filter(u => u.status === 'absent').map((staff, idx) => (
                                                 <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                        <div>{staff.name}</div>
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                        <div className="font-bold text-slate-900">{staff.name}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs text-slate-500">{staff.department || 'Academic'}</td>
-                                                    <td className="px-4 py-3 text-xs font-medium text-slate-600">
+                                                    <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap align-middle">{staff.department || 'Academic'}</td>
+                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
                                                         <div className="flex items-center gap-1.5">
-                                                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                                                            {staff.phone || '—'}
+                                                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                            <span>{staff.phone || '—'}</span>
                                                         </div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm text-right">
-                                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase bg-rose-50 text-rose-700 border border-rose-200">
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap bg-rose-50 text-rose-700 border border-rose-200">
                                                             Absent
                                                         </span>
                                                     </td>
@@ -1170,16 +1175,16 @@ const Dashboard = () => {
 
                             {/* 4. PENDING LEAVES TABLE WITH APPROVE / REJECT */}
                             {activeCardModal === 'pending_leaves' && (
-                                <div className="overflow-x-auto">
+                                <div className="overflow-x-auto custom-scrollbar">
                                     <table className="min-w-full leading-normal border-collapse" data-testid="modal-pending-leaves-table">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Type</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Dates</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Decision</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Type</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Dates</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
@@ -1187,28 +1192,28 @@ const Dashboard = () => {
                                                 const isActing = actionLoading[`leave-${leave.id}`];
                                                 return (
                                                     <tr key={leave.id} data-testid={`modal-staff-leave-row-${leave.id}`} className="hover:bg-slate-50/70 transition-colors">
-                                                        <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                            <div>{leave.name || 'Staff Member'}</div>
+                                                        <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                            <div className="font-bold text-slate-900">{leave.name || 'Staff Member'}</div>
                                                             <div className="text-xs text-slate-400 font-normal">{leave.department || 'Academic'}</div>
                                                         </td>
-                                                        <td className="px-4 py-3 text-sm font-medium text-slate-700 capitalize">
+                                                        <td className="px-4 py-3.5 text-sm font-medium text-slate-700 capitalize whitespace-nowrap align-middle">
                                                             {leave.type}
                                                         </td>
-                                                        <td className="px-4 py-3 text-xs font-semibold text-slate-600">
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">
                                                             <span>{leave.start_date}</span>
                                                             {leave.start_date !== leave.end_date && (
                                                                 <span> → {leave.end_date}</span>
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={leave.reason}>
+                                                        <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={leave.reason}>
                                                             {leave.reason || '—'}
                                                         </td>
-                                                        <td className="px-4 py-3 text-sm">
-                                                            <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
+                                                        <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
                                                                 Pending
                                                             </span>
                                                         </td>
-                                                        <td className="px-4 py-3 text-sm text-right">
+                                                        <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
                                                             <div className="flex items-center justify-end gap-2">
                                                                 <button
                                                                     type="button"
@@ -1249,16 +1254,16 @@ const Dashboard = () => {
 
                             {/* 5. PENDING ODS TABLE WITH APPROVE / REJECT */}
                             {activeCardModal === 'pending_ods' && (
-                                <div className="overflow-x-auto">
+                                <div className="overflow-x-auto custom-scrollbar">
                                     <table className="min-w-full leading-normal border-collapse" data-testid="modal-pending-ods-table">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Date</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Place</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                                <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Decision</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Date</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Place</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
@@ -1266,21 +1271,21 @@ const Dashboard = () => {
                                                 const isActing = actionLoading[`od-${od.id}`];
                                                 return (
                                                     <tr key={od.id} data-testid={`modal-staff-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
-                                                        <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                            <div>{od.name || 'Staff Member'}</div>
+                                                        <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                            <div className="font-bold text-slate-900">{od.name || 'Staff Member'}</div>
                                                             <div className="text-xs text-slate-400 font-normal">{od.department || 'Academic'}</div>
                                                         </td>
-                                                        <td className="px-4 py-3 text-xs font-semibold text-slate-600">{od.date}</td>
-                                                        <td className="px-4 py-3 text-sm font-medium text-slate-700">{od.place}</td>
-                                                        <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={od.purpose}>
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">{od.date}</td>
+                                                        <td className="px-4 py-3.5 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{od.place}</td>
+                                                        <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={od.purpose}>
                                                             {od.purpose || '—'}
                                                         </td>
-                                                        <td className="px-4 py-3 text-sm">
-                                                            <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
+                                                        <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
                                                                 Pending
                                                             </span>
                                                         </td>
-                                                        <td className="px-4 py-3 text-sm text-right">
+                                                        <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
                                                             <div className="flex items-center justify-end gap-2">
                                                                 <button
                                                                     type="button"
