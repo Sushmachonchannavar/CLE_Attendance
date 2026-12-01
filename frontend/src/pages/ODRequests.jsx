@@ -12,6 +12,7 @@ const ODRequests = () => {
     const [loading, setLoading] = useState(false);
     const [activeRoleFilter, setActiveRoleFilter] = useState('STAFF');
     const [previewDoc, setPreviewDoc] = useState(null); // { id, name, url, type, loading }
+    const [actionLoading, setActionLoading] = useState({});
 
     const fetchOds = useCallback(async () => {
         setLoading(true);
@@ -31,7 +32,18 @@ const ODRequests = () => {
     }, [fetchOds]);
 
     const updateOdStatus = async (id, status) => {
-        // Optimistically update status immediately
+        if (actionLoading[`od-${id}`]) return;
+        const target = ods.find(o => o.id === id || String(o.id) === String(id));
+        const currentStatus = (target?.status || 'pending').toLowerCase().trim();
+        if (currentStatus !== 'pending') return;
+
+        if (status === 'approved') {
+            const confirmed = window.confirm('Are you sure you want to approve this OD request?');
+            if (!confirmed) return;
+        }
+
+        setActionLoading(prev => ({ ...prev, [`od-${id}`]: true }));
+        // Optimistically update status immediately so Approve/Reject buttons hide at once
         setOds(prev => prev.map(o => (o.id === id || String(o.id) === String(id)) ? { ...o, status } : o));
         try {
             await api.put(`/requests/od/${id}`, { status });
@@ -43,6 +55,8 @@ const ODRequests = () => {
             alert(`Error: ${errorMessage}`);
             console.error('OD update error:', err);
             fetchOds();
+        } finally {
+            setActionLoading(prev => ({ ...prev, [`od-${id}`]: false }));
         }
     };
 
@@ -174,7 +188,10 @@ const ODRequests = () => {
                     </div>
                 ) : (
                     <div className="space-y-4">
-                        {ods.map((o) => (
+                        {ods.map((o) => {
+                            const isPending = !o.status || o.status.toString().toLowerCase().trim() === 'pending';
+                            const isActing = !!actionLoading[`od-${o.id}`];
+                            return (
                             <div
                                 key={o.id}
                                 data-testid={`od-row-${o.id}`}
@@ -248,25 +265,29 @@ const ODRequests = () => {
 
                                 {/* Actions */}
                                 <div className="flex flex-wrap gap-2 w-full md:w-auto justify-end border-t md:border-t-0 pt-3 md:pt-0 border-slate-200">
-                                    {o.status !== 'approved' && (
-                                        <button
-                                            data-testid={`approve-od-${o.id}`}
-                                            onClick={() => updateOdStatus(o.id, 'approved')}
-                                            className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5"
-                                        >
-                                            <CheckCircle className="w-3.5 h-3.5" />
-                                            Approve
-                                        </button>
-                                    )}
-                                    {o.status !== 'rejected' && (
-                                        <button
-                                            data-testid={`reject-od-${o.id}`}
-                                            onClick={() => updateOdStatus(o.id, 'rejected')}
-                                            className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5"
-                                        >
-                                            <XCircle className="w-3.5 h-3.5" />
-                                            Reject
-                                        </button>
+                                    {isPending && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                data-testid={`approve-od-${o.id}`}
+                                                disabled={isActing}
+                                                onClick={() => updateOdStatus(o.id, 'approved')}
+                                                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5 disabled:opacity-50"
+                                            >
+                                                <CheckCircle className="w-3.5 h-3.5" />
+                                                Approve
+                                            </button>
+                                            <button
+                                                type="button"
+                                                data-testid={`reject-od-${o.id}`}
+                                                disabled={isActing}
+                                                onClick={() => updateOdStatus(o.id, 'rejected')}
+                                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5 disabled:opacity-50"
+                                            >
+                                                <XCircle className="w-3.5 h-3.5" />
+                                                Reject
+                                            </button>
+                                        </>
                                     )}
                                     <button
                                         data-testid={`clear-od-${o.id}`}
@@ -279,7 +300,8 @@ const ODRequests = () => {
                                     </button>
                                 </div>
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>

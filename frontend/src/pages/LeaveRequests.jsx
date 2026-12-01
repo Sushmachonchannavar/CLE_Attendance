@@ -11,6 +11,7 @@ const LeaveRequests = () => {
     const [leaves, setLeaves] = useState([]);
     const [loading, setLoading] = useState(false);
     const [activeRoleFilter, setActiveRoleFilter] = useState('STAFF');
+    const [actionLoading, setActionLoading] = useState({});
 
     const fetchLeaves = useCallback(async () => {
         setLoading(true);
@@ -30,7 +31,18 @@ const LeaveRequests = () => {
     }, [fetchLeaves]);
 
     const updateLeaveStatus = async (id, status) => {
-        // Optimistically update status immediately
+        if (actionLoading[`leave-${id}`]) return;
+        const target = leaves.find(l => l.id === id || String(l.id) === String(id));
+        const currentStatus = (target?.status || 'pending').toLowerCase().trim();
+        if (currentStatus !== 'pending') return;
+
+        if (status === 'approved') {
+            const confirmed = window.confirm('Are you sure you want to approve this leave request?');
+            if (!confirmed) return;
+        }
+
+        setActionLoading(prev => ({ ...prev, [`leave-${id}`]: true }));
+        // Optimistically update status immediately so Approve/Reject buttons hide at once
         setLeaves(prev => prev.map(l => (l.id === id || String(l.id) === String(id)) ? { ...l, status } : l));
         try {
             await api.put(`/requests/leaves/${id}`, { status });
@@ -42,6 +54,8 @@ const LeaveRequests = () => {
             alert(`Error: ${errorMessage}`);
             console.error('Leave update error:', err);
             fetchLeaves();
+        } finally {
+            setActionLoading(prev => ({ ...prev, [`leave-${id}`]: false }));
         }
     };
 
@@ -136,6 +150,8 @@ const LeaveRequests = () => {
                 ) : (
                     <div className="space-y-4">
                         {leaves.map((l) => {
+                            const isPending = !l.status || l.status.toString().toLowerCase().trim() === 'pending';
+                            const isActing = !!actionLoading[`leave-${l.id}`];
                             return (
                                 <div
                                     key={l.id}
@@ -172,25 +188,29 @@ const LeaveRequests = () => {
 
                                     {/* Action Buttons */}
                                     <div className="flex flex-wrap gap-2 w-full md:w-auto justify-end border-t md:border-t-0 pt-3 md:pt-0 border-slate-200">
-                                        {l.status !== 'approved' && (
-                                            <button
-                                                data-testid={`approve-leave-${l.id}`}
-                                                onClick={() => updateLeaveStatus(l.id, 'approved')}
-                                                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5"
-                                            >
-                                                <CheckCircle className="w-3.5 h-3.5" />
-                                                Approve
-                                            </button>
-                                        )}
-                                        {l.status !== 'rejected' && (
-                                            <button
-                                                data-testid={`reject-leave-${l.id}`}
-                                                onClick={() => updateLeaveStatus(l.id, 'rejected')}
-                                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5"
-                                            >
-                                                <XCircle className="w-3.5 h-3.5" />
-                                                Reject
-                                            </button>
+                                        {isPending && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    data-testid={`approve-leave-${l.id}`}
+                                                    disabled={isActing}
+                                                    onClick={() => updateLeaveStatus(l.id, 'approved')}
+                                                    className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5 disabled:opacity-50"
+                                                >
+                                                    <CheckCircle className="w-3.5 h-3.5" />
+                                                    Approve
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid={`reject-leave-${l.id}`}
+                                                    disabled={isActing}
+                                                    onClick={() => updateLeaveStatus(l.id, 'rejected')}
+                                                    className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm hover:shadow active:scale-95 transition whitespace-nowrap flex items-center gap-1.5 disabled:opacity-50"
+                                                >
+                                                    <XCircle className="w-3.5 h-3.5" />
+                                                    Reject
+                                                </button>
+                                            </>
                                         )}
                                         <button
                                             data-testid={`clear-leave-${l.id}`}

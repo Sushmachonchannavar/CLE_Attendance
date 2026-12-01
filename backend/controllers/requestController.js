@@ -112,6 +112,14 @@ exports.updateLeaveStatus = (req, res) => {
             return res.status(404).json({ error: 'Leave request not found' });
         }
 
+        // Prevent duplicate approval or rejection once a final status is recorded
+        const currentStatus = (leave.status || 'pending').toLowerCase().trim();
+        if (currentStatus === 'approved' || currentStatus === 'rejected') {
+            return res.status(409).json({
+                error: `This leave request has already been ${currentStatus}. Duplicate approval or rejection actions are not allowed.`
+            });
+        }
+
         // Role scope authorization
         if (userRole === 'admin') {
             // Admin has universal approval privilege
@@ -127,7 +135,7 @@ exports.updateLeaveStatus = (req, res) => {
         }
 
         // Rule: Cannot approve a leave application whose end date has already passed
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getKolkataDate();
         if (status === 'approved' && leave.end_date < todayStr) {
             return res.status(400).json({ error: 'Cannot approve an expired leave request. End date has already passed.' });
         }
@@ -139,11 +147,17 @@ exports.updateLeaveStatus = (req, res) => {
         const previousStatus = leave.status;
 
         const updateTx = db.transaction(() => {
-            db.prepare(`
+            const updateResult = db.prepare(`
                 UPDATE leaves 
                 SET status = ?, reviewed_by = ?, decision_time = ?, decision_reason = ? 
-                WHERE id = ?
+                WHERE id = ? AND (status IS NULL OR LOWER(status) = 'pending')
             `).run(status, reviewerId, decisionTime, decisionReason, id);
+
+            if (updateResult.changes === 0) {
+                const err = new Error('This leave request has already been reviewed.');
+                err.statusCode = 409;
+                throw err;
+            }
 
             db.prepare(`
                 INSERT INTO approval_audit_logs 
@@ -156,6 +170,9 @@ exports.updateLeaveStatus = (req, res) => {
 
         res.json({ message: 'Leave status updated successfully', status, decisionTime });
     } catch (err) {
+        if (err.statusCode === 409) {
+            return res.status(409).json({ error: err.message });
+        }
         console.error('Error updating leave status:', err.stack || err.message || err);
         res.status(500).json({ error: 'Failed to update leave status due to an internal server error.' });
     }
@@ -271,6 +288,14 @@ exports.updateODStatus = (req, res) => {
             return res.status(404).json({ error: 'OD request not found' });
         }
 
+        // Prevent duplicate approval or rejection once a final status is recorded
+        const currentStatus = (od.status || 'pending').toLowerCase().trim();
+        if (currentStatus === 'approved' || currentStatus === 'rejected') {
+            return res.status(409).json({
+                error: `This OD request has already been ${currentStatus}. Duplicate approval or rejection actions are not allowed.`
+            });
+        }
+
         // Role scope authorization
         if (userRole === 'admin') {
             // Admin has universal approval privilege
@@ -286,7 +311,7 @@ exports.updateODStatus = (req, res) => {
         }
 
         // Rule: Cannot approve an OD application whose date has already passed
-        const todayStrOD = new Date().toISOString().split('T')[0];
+        const todayStrOD = getKolkataDate();
         if (status === 'approved' && od.date < todayStrOD) {
             return res.status(400).json({ error: 'Cannot approve an expired OD request. Event date has already passed.' });
         }
@@ -298,11 +323,17 @@ exports.updateODStatus = (req, res) => {
         const previousStatus = od.status;
 
         const updateTx = db.transaction(() => {
-            db.prepare(`
+            const updateResult = db.prepare(`
                 UPDATE od_requests 
                 SET status = ?, reviewed_by = ?, decision_time = ?, decision_reason = ? 
-                WHERE id = ?
+                WHERE id = ? AND (status IS NULL OR LOWER(status) = 'pending')
             `).run(status, reviewerId, decisionTime, decisionReason, id);
+
+            if (updateResult.changes === 0) {
+                const err = new Error('This OD request has already been reviewed.');
+                err.statusCode = 409;
+                throw err;
+            }
 
             db.prepare(`
                 INSERT INTO approval_audit_logs 
@@ -315,6 +346,9 @@ exports.updateODStatus = (req, res) => {
 
         res.json({ message: 'OD status updated successfully', status, decisionTime });
     } catch (err) {
+        if (err.statusCode === 409) {
+            return res.status(409).json({ error: err.message });
+        }
         console.error('Error updating OD status:', err.stack || err.message || err);
         res.status(500).json({ error: 'Failed to update OD status due to an internal server error.' });
     }

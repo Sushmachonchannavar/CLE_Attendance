@@ -46,10 +46,12 @@ function startStaticServer() {
       { id: 1077, name: 'Test Absent Staff', phone: '9876543210', department: 'M.Sc.', role: 'staff', status: 'absent', punch_in: '-', punch_out: '-' }
     ];
     const mockLeaves = [
-      { id: 10, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', type: 'Casual', start_date: '2026-12-02', end_date: '2026-12-02', reason: 'Personal', status: 'pending' }
+      { id: 10, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', type: 'Casual', start_date: '2026-12-02', end_date: '2026-12-02', reason: 'Personal', status: 'pending' },
+      { id: 11, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', type: 'Sick', start_date: '2026-11-28', end_date: '2026-11-28', reason: 'Fever', status: 'approved', reviewer_name: 'System Administrator' }
     ];
     const mockODs = [
-      { id: 20, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', place: 'Belagavi', date: '2026-12-03', purpose: 'Conference', status: 'pending' }
+      { id: 20, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', place: 'Belagavi', date: '2026-12-03', purpose: 'Conference', status: 'pending' },
+      { id: 21, user_id: 1076, name: 'Sushma Chonchannavar', role: 'STAFF', department: 'B.Sc.', place: 'Hubballi', date: '2026-11-27', purpose: 'Seminar', status: 'rejected', reviewer_name: 'System Administrator' }
     ];
 
     async function runForUser(userObj, label, cards, viewport = { width: 1366, height: 900 }) {
@@ -106,8 +108,9 @@ function startStaticServer() {
         await modal.waitFor({ state: 'visible', timeout: 3000 });
         const title = await page.getByTestId('modal-title').innerText();
         const tableVisible = await page.getByTestId(c.tableId).isVisible();
-        console.log(`[${label}] Clicked ${c.testId} -> modal="${title}", table(${c.tableId})=${tableVisible}`);
-        if (!tableVisible) throw new Error(`${c.tableId} was not visible!`);
+        const rowVisible = c.rowId ? await page.getByTestId(c.rowId).isVisible() : true;
+        console.log(`[${label}] Clicked ${c.testId} -> modal="${title}", table(${c.tableId})=${tableVisible}, row=${rowVisible}`);
+        if (!tableVisible || !rowVisible) throw new Error(`${c.tableId} or ${c.rowId} was not visible!`);
         await page.getByTestId('modal-close-btn').click();
         await modal.waitFor({ state: 'hidden', timeout: 3000 });
       }
@@ -117,18 +120,18 @@ function startStaticServer() {
 
     await runForUser(adminUser, 'ADMIN-DESKTOP', [
       { testId: 'admin-card-total-staff', tableId: 'modal-total-staff-table' },
-      { testId: 'admin-card-pending-leaves', tableId: 'modal-pending-leaves-table' },
-      { testId: 'admin-card-pending-ods', tableId: 'modal-pending-ods-table' },
-      { testId: 'admin-card-approved-requests', tableId: 'modal-application-reports-table' },
-      { testId: 'admin-card-rejected-requests', tableId: 'modal-application-reports-table' }
+      { testId: 'admin-card-pending-leaves', tableId: 'modal-pending-leaves-table', rowId: 'modal-staff-leave-row-10' },
+      { testId: 'admin-card-pending-ods', tableId: 'modal-pending-ods-table', rowId: 'modal-staff-od-row-20' },
+      { testId: 'admin-card-approved-requests', tableId: 'modal-application-reports-table', rowId: 'report-row-leave-11' },
+      { testId: 'admin-card-rejected-requests', tableId: 'modal-application-reports-table', rowId: 'report-row-od-21' }
     ], { width: 1366, height: 900 });
 
     await runForUser(adminUser, 'ADMIN-MOBILE', [
       { testId: 'admin-card-total-staff', tableId: 'modal-total-staff-table' },
-      { testId: 'admin-card-pending-leaves', tableId: 'modal-pending-leaves-table' },
-      { testId: 'admin-card-pending-ods', tableId: 'modal-pending-ods-table' },
-      { testId: 'admin-card-approved-requests', tableId: 'modal-application-reports-table' },
-      { testId: 'admin-card-rejected-requests', tableId: 'modal-application-reports-table' }
+      { testId: 'admin-card-pending-leaves', tableId: 'modal-pending-leaves-table', rowId: 'modal-staff-leave-row-10' },
+      { testId: 'admin-card-pending-ods', tableId: 'modal-pending-ods-table', rowId: 'modal-staff-od-row-20' },
+      { testId: 'admin-card-approved-requests', tableId: 'modal-application-reports-table', rowId: 'report-row-leave-11' },
+      { testId: 'admin-card-rejected-requests', tableId: 'modal-application-reports-table', rowId: 'report-row-od-21' }
     ], { width: 375, height: 812 });
 
     await runForUser(principalUser, 'PRINCIPAL-DESKTOP', [

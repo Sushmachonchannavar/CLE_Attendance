@@ -144,6 +144,16 @@ const Dashboard = () => {
     }, []);
 
     const handleUpdateLeaveStatus = async (id, newStatus) => {
+        if (actionLoading[`leave-${id}`]) return;
+        const target = leaves.find(l => l.id === id || String(l.id) === String(id));
+        const currentStatus = (target?.status || 'pending').toLowerCase().trim();
+        if (currentStatus !== 'pending') return;
+
+        if (newStatus === 'approved') {
+            const confirmed = window.confirm('Are you sure you want to approve this leave request?');
+            if (!confirmed) return;
+        }
+
         setActionLoading(prev => ({ ...prev, [`leave-${id}`]: true }));
         // Optimistically remove/update the specific item immediately so it vanishes without waiting for network response
         setLeaves(prev => prev.map(l => (l.id === id || String(l.id) === String(id)) ? { ...l, status: newStatus } : l));
@@ -162,6 +172,16 @@ const Dashboard = () => {
     };
 
     const handleUpdateODStatus = async (id, newStatus) => {
+        if (actionLoading[`od-${id}`]) return;
+        const target = ods.find(o => o.id === id || String(o.id) === String(id));
+        const currentStatus = (target?.status || 'pending').toLowerCase().trim();
+        if (currentStatus !== 'pending') return;
+
+        if (newStatus === 'approved') {
+            const confirmed = window.confirm('Are you sure you want to approve this OD request?');
+            if (!confirmed) return;
+        }
+
         setActionLoading(prev => ({ ...prev, [`od-${id}`]: true }));
         // Optimistically remove/update the specific item immediately so it vanishes without waiting for network response
         setOds(prev => prev.map(o => (o.id === id || String(o.id) === String(id)) ? { ...o, status: newStatus } : o));
@@ -194,15 +214,12 @@ const Dashboard = () => {
         if (cardType === 'total_staff') {
             setActiveStaffFilter('all');
             setActiveCardModal('total_staff');
-            loadDashboardData(selectedDate);
         } else if (cardType === 'present_today') {
             setActiveStaffFilter('present');
             setActiveCardModal('present_today');
-            loadDashboardData(selectedDate);
         } else if (cardType === 'absent_today') {
             setActiveStaffFilter('absent');
             setActiveCardModal('absent_today');
-            loadDashboardData(selectedDate);
         } else if (cardType === 'pending_leaves') {
             setActiveReportTab('pending_leaves');
             setActiveCardModal('pending_leaves');
@@ -218,7 +235,10 @@ const Dashboard = () => {
         } else if (cardType === 'leave_od_report') {
             setActiveReportTab('all');
             setActiveCardModal('leave_od_report');
+        } else {
+            return;
         }
+        loadDashboardData(selectedDate);
     };
 
     const isSelectedDateToday = selectedDate === todayDate;
@@ -718,30 +738,32 @@ const Dashboard = () => {
                                                         </span>
                                                     </td>
                                                     <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
-                                                        <div className="flex items-center justify-end gap-2">
-                                                            <button
-                                                                type="button"
-                                                                data-testid={`approve-leave-${leave.id}`}
-                                                                disabled={isActing}
-                                                                onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
-                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                title="Approve Leave"
-                                                            >
-                                                                <CheckCircle className="w-3.5 h-3.5" />
-                                                                Approve
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                data-testid={`reject-leave-${leave.id}`}
-                                                                disabled={isActing}
-                                                                onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
-                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                title="Reject Leave"
-                                                            >
-                                                                <XCircle className="w-3.5 h-3.5" />
-                                                                Reject
-                                                            </button>
-                                                        </div>
+                                                        {(!leave.status || leave.status.toString().toLowerCase().trim() === 'pending') && (
+                                                            <div className="flex items-center justify-end gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`approve-leave-${leave.id}`}
+                                                                    disabled={isActing}
+                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    title="Approve Leave"
+                                                                >
+                                                                    <CheckCircle className="w-3.5 h-3.5" />
+                                                                    Approve
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`reject-leave-${leave.id}`}
+                                                                    disabled={isActing}
+                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    title="Reject Leave"
+                                                                >
+                                                                    <XCircle className="w-3.5 h-3.5" />
+                                                                    Reject
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             );
@@ -810,30 +832,32 @@ const Dashboard = () => {
                                                         </span>
                                                     </td>
                                                     <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
-                                                        <div className="flex items-center justify-end gap-2">
-                                                            <button
-                                                                type="button"
-                                                                data-testid={`approve-od-${od.id}`}
-                                                                disabled={isActing}
-                                                                onClick={() => handleUpdateODStatus(od.id, 'approved')}
-                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                title="Approve OD"
-                                                            >
-                                                                <CheckCircle className="w-3.5 h-3.5" />
-                                                                Approve
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                data-testid={`reject-od-${od.id}`}
-                                                                disabled={isActing}
-                                                                onClick={() => handleUpdateODStatus(od.id, 'rejected')}
-                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                title="Reject OD"
-                                                            >
-                                                                <XCircle className="w-3.5 h-3.5" />
-                                                                Reject
-                                                            </button>
-                                                        </div>
+                                                        {(!od.status || od.status.toString().toLowerCase().trim() === 'pending') && (
+                                                            <div className="flex items-center justify-end gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`approve-od-${od.id}`}
+                                                                    disabled={isActing}
+                                                                    onClick={() => handleUpdateODStatus(od.id, 'approved')}
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    title="Approve OD"
+                                                                >
+                                                                    <CheckCircle className="w-3.5 h-3.5" />
+                                                                    Approve
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`reject-od-${od.id}`}
+                                                                    disabled={isActing}
+                                                                    onClick={() => handleUpdateODStatus(od.id, 'rejected')}
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    title="Reject OD"
+                                                                >
+                                                                    <XCircle className="w-3.5 h-3.5" />
+                                                                    Reject
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             );
@@ -1368,30 +1392,32 @@ const Dashboard = () => {
                                                             </span>
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
-                                                            <div className="flex items-center justify-end gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`modal-approve-leave-${leave.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                                                                    title="Approve Leave"
-                                                                >
-                                                                    <CheckCircle className="w-3.5 h-3.5" />
-                                                                    Approve
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`modal-reject-leave-${leave.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                                                                    title="Reject Leave"
-                                                                >
-                                                                    <XCircle className="w-3.5 h-3.5" />
-                                                                    Reject
-                                                                </button>
-                                                            </div>
+                                                            {(!leave.status || leave.status.toString().toLowerCase().trim() === 'pending') && (
+                                                                <div className="flex items-center justify-end gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`modal-approve-leave-${leave.id}`}
+                                                                        disabled={isActing}
+                                                                        onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
+                                                                        className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                                                                        title="Approve Leave"
+                                                                    >
+                                                                        <CheckCircle className="w-3.5 h-3.5" />
+                                                                        Approve
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`modal-reject-leave-${leave.id}`}
+                                                                        disabled={isActing}
+                                                                        onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
+                                                                        className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                                                                        title="Reject Leave"
+                                                                    >
+                                                                        <XCircle className="w-3.5 h-3.5" />
+                                                                        Reject
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </td>
                                                     </tr>
                                                 );
@@ -1458,30 +1484,32 @@ const Dashboard = () => {
                                                             </span>
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
-                                                            <div className="flex items-center justify-end gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`modal-approve-od-${od.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateODStatus(od.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                                                                    title="Approve OD"
-                                                                >
-                                                                    <CheckCircle className="w-3.5 h-3.5" />
-                                                                    Approve
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`modal-reject-od-${od.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateODStatus(od.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                                                                    title="Reject OD"
-                                                                >
-                                                                    <XCircle className="w-3.5 h-3.5" />
-                                                                    Reject
-                                                                </button>
-                                                            </div>
+                                                            {(!od.status || od.status.toString().toLowerCase().trim() === 'pending') && (
+                                                                <div className="flex items-center justify-end gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`modal-approve-od-${od.id}`}
+                                                                        disabled={isActing}
+                                                                        onClick={() => handleUpdateODStatus(od.id, 'approved')}
+                                                                        className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                                                                        title="Approve OD"
+                                                                    >
+                                                                        <CheckCircle className="w-3.5 h-3.5" />
+                                                                        Approve
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`modal-reject-od-${od.id}`}
+                                                                        disabled={isActing}
+                                                                        onClick={() => handleUpdateODStatus(od.id, 'rejected')}
+                                                                        className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                                                                        title="Reject OD"
+                                                                    >
+                                                                        <XCircle className="w-3.5 h-3.5" />
+                                                                        Reject
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </td>
                                                     </tr>
                                                 );
