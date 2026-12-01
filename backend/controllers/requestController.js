@@ -2,6 +2,61 @@ const db = require('../database');
 const fs = require('fs');
 const path = require('path');
 const { getKolkataDate } = require('../utils/time');
+const {
+    MAX_OD_FILE_SIZE_MB,
+    MAX_OD_FILE_SIZE_BYTES,
+    resolveSafeDiskPath,
+    getContentTypeForExt,
+    sanitizeDownloadFilename,
+    validateMagicBytes,
+    computeSha256,
+    readStoredODDocument
+} = require('../utils/odStorage');
+
+function cleanupUploadedFile(file) {
+    if (file && file.path) {
+        try {
+            if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        } catch (e) {}
+    }
+}
+
+function resolveAuthorizedODDocument(req, res, actionVerb) {
+    if (!req.user) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return null;
+    }
+    const { id } = req.params;
+    const od = db.prepare('SELECT * FROM od_requests WHERE id = ?').get(id);
+    if (!od) {
+        res.status(404).json({ error: 'OD request not found' });
+        return null;
+    }
+
+    // Strict access control: owner, Admin, or Principal for Staff ODs only
+    const userRole = req.user.role?.toLowerCase();
+    const isOwner = od.user_id === req.user.id;
+    const isAdmin = userRole === 'admin';
+    const isPrincipal = userRole === 'hoi' || userRole === 'principal';
+    const isPrincipalAuthorized = isPrincipal && (!od.role || od.role.toUpperCase() === 'STAFF');
+
+    if (!isOwner && !isAdmin && !isPrincipalAuthorized) {
+        res.status(403).json({ error: `Access denied. You do not have permission to ${actionVerb} this document.` });
+        return null;
+    }
+
+    const stored = readStoredODDocument(db, od);
+    if (!stored) {
+        if (!od.document_path && !od.document_name) {
+            res.status(404).json({ error: 'No document uploaded for this request.' });
+        } else {
+            res.status(404).json({ error: 'Document file not found on server.' });
+        }
+        return null;
+    }
+
+    return { od, stored };
+}
 
 /**
  * Validates whether a string is a valid ISO calendar date (YYYY-MM-DD)
@@ -62,9 +117,10 @@ exports.applyLeave = (req, res) => {
         }
 
         const roleVal = (req.user.role === 'hoi' || req.user.role === 'principal') ? 'PRINCIPAL' : 'STAFF';
+        const createdAt = new Date().toISOString();
 
-        const result = db.prepare('INSERT INTO leaves (user_id, type, start_date, end_date, reason, role) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(userId, type, start_date, end_date, reason, roleVal);
+        const result = db.prepare('INSERT INTO leaves (user_id, type, start_date, end_date, reason, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(userId, type, start_date, end_date, reason, roleVal, createdAt);
 
         res.json({ message: 'Leave applied successfully', id: result.lastInsertRowid });
     } catch (err) {
@@ -183,68 +239,129 @@ exports.applyOD = (req, res) => {
     try {
         const { purpose, place, date } = req.body;
         if (!req.user) {
-            if (req.file) {
-                try { fs.unlinkSync(req.file.path); } catch (e) {}
-            }
+            cleanupUploadedFile(req.file);
             return res.status(401).json({ error: 'Unauthorized' });
         }
         const userId = req.user.id;
 
         if (!purpose || !place || !date) {
-            if (req.file) {
-                try { fs.unlinkSync(req.file.path); } catch (e) {}
-            }
+            cleanupUploadedFile(req.file);
             return res.status(400).json({ error: 'Missing required fields' });
         }
 
         // Strict Date Format & Calendar Validation
         if (!isValidISODate(date)) {
-            if (req.file) {
-                try { fs.unlinkSync(req.file.path); } catch (e) {}
-            }
+            cleanupUploadedFile(req.file);
             return res.status(400).json({ error: 'Invalid date format. Date must be a valid calendar date in YYYY-MM-DD format.' });
         }
 
         const today = getKolkataDate();
         if (date < today) {
-            if (req.file) {
-                try { fs.unlinkSync(req.file.path); } catch (e) {}
-            }
+            cleanupUploadedFile(req.file);
             return res.status(400).json({ error: 'OD date cannot be in the past. You can only select today or future dates.' });
         }
 
-        const roleVal = (req.user.role === 'hoi' || req.user.role === 'principal') ? 'PRINCIPAL' : 'STAFF';
+        // Prevent duplicate non-rejected OD applications for the same date, place, and purpose
+        const duplicateOD = db.prepare(`
+            SELECT id FROM od_requests
+            WHERE user_id = ? AND date = ? AND LOWER(TRIM(place)) = LOWER(TRIM(?)) AND LOWER(TRIM(purpose)) = LOWER(TRIM(?)) AND status != 'rejected'
+            LIMIT 1
+        `).get(userId, date, place, purpose);
 
-        // Supporting Document is optional
-        const documentName = req.file ? req.file.originalname : null;
-        const documentPath = req.file ? req.file.filename : null;
-        const uploadedAt = req.file ? new Date().toISOString() : null;
-
-        const result = db.prepare(`
-            INSERT INTO od_requests (user_id, purpose, place, date, role, document_name, document_path, uploaded_at) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-            userId, 
-            purpose, 
-            place, 
-            date, 
-            roleVal, 
-            documentName, 
-            documentPath, 
-            uploadedAt
-        );
-
-        res.json({ message: 'OD requested successfully', id: result.lastInsertRowid });
-    } catch (err) {
-        console.error('Error applying OD:', err.message || err);
-        if (req.file) {
-            try {
-                fs.unlinkSync(req.file.path);
-            } catch (e) {
-                console.error('Failed to delete file on error:', e.message);
-            }
-            console.error('Error applying OD:', err.stack || err.message || err);
+        if (duplicateOD) {
+            cleanupUploadedFile(req.file);
+            return res.status(400).json({
+                error: `You already have an active or pending OD application for ${date} at ${place}.`
+            });
         }
+
+        let documentName = null;
+        let documentPath = null;
+        let documentMime = null;
+        let documentSize = null;
+        let fileBuffer = null;
+        let fileSha256 = null;
+
+        if (req.file) {
+            const ext = path.extname(req.file.originalname || '').toLowerCase();
+            if (!req.file.path || !fs.existsSync(req.file.path)) {
+                return res.status(400).json({ error: 'Uploaded file could not be processed.' });
+            }
+            fileBuffer = fs.readFileSync(req.file.path);
+            if (fileBuffer.length === 0) {
+                cleanupUploadedFile(req.file);
+                return res.status(400).json({ error: 'Uploaded file is empty. Please attach a valid JPG, JPEG, PNG, or PDF file.' });
+            }
+            if (fileBuffer.length > MAX_OD_FILE_SIZE_BYTES) {
+                cleanupUploadedFile(req.file);
+                return res.status(400).json({ error: `File size too large. Maximum limit is ${MAX_OD_FILE_SIZE_MB} MB.` });
+            }
+            const magicCheck = validateMagicBytes(fileBuffer, ext, req.file.mimetype);
+            if (!magicCheck.valid) {
+                cleanupUploadedFile(req.file);
+                return res.status(400).json({ error: magicCheck.reason });
+            }
+
+            documentName = sanitizeDownloadFilename(req.file.originalname, req.file.filename);
+            documentPath = req.file.filename;
+            documentMime = getContentTypeForExt(documentName, req.file.mimetype);
+            documentSize = fileBuffer.length;
+            fileSha256 = computeSha256(fileBuffer);
+        }
+
+        const roleVal = (req.user.role === 'hoi' || req.user.role === 'principal') ? 'PRINCIPAL' : 'STAFF';
+        const uploadedAt = req.file ? new Date().toISOString() : null;
+        const createdAt = uploadedAt || new Date().toISOString();
+
+        const insertTx = db.transaction(() => {
+            const result = db.prepare(`
+                INSERT INTO od_requests (user_id, purpose, place, date, role, document_name, document_path, document_mime, document_size, uploaded_at, created_at) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+                userId,
+                purpose,
+                place,
+                date,
+                roleVal,
+                documentName,
+                documentPath,
+                documentMime,
+                documentSize,
+                uploadedAt,
+                createdAt
+            );
+
+            const odId = Number(result.lastInsertRowid);
+            if (fileBuffer) {
+                db.prepare(`
+                    INSERT INTO od_documents (od_id, user_id, original_name, mime_type, file_size, sha256, storage_filename, file_data, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `).run(
+                    odId,
+                    userId,
+                    documentName,
+                    documentMime,
+                    documentSize,
+                    fileSha256,
+                    documentPath,
+                    fileBuffer,
+                    uploadedAt
+                );
+            }
+            return odId;
+        });
+
+        const odId = insertTx();
+
+        res.json({
+            message: 'OD requested successfully',
+            id: odId,
+            has_attachment: Boolean(fileBuffer),
+            document_name: documentName
+        });
+    } catch (err) {
+        console.error('Error applying OD:', err.stack || err.message || err);
+        cleanupUploadedFile(req.file);
         res.status(500).json({ error: 'Failed to apply OD due to an internal server error.' });
     }
 };
@@ -256,11 +373,14 @@ exports.getODs = (req, res) => {
         }
         const userId = req.user.id;
         const ods = db.prepare(`
-            SELECT o.*, rev.name as reviewer_name 
+            SELECT o.*, rev.name as reviewer_name,
+                   CASE WHEN (o.document_path IS NOT NULL AND TRIM(o.document_path) != '')
+                          OR EXISTS (SELECT 1 FROM od_documents d WHERE d.od_id = o.id)
+                        THEN 1 ELSE 0 END AS has_attachment
             FROM od_requests o
             LEFT JOIN users rev ON o.reviewed_by = rev.id
             WHERE o.user_id = ? 
-            ORDER BY o.date DESC
+            ORDER BY o.date DESC, o.id DESC
         `).all(userId);
         res.json(ods);
     } catch (err) {
@@ -361,7 +481,7 @@ exports.getAllLeaves = (req, res) => {
         
         let query = `
             SELECT l.id, l.user_id, l.type, l.start_date, l.end_date, l.reason, l.status, l.role,
-                   l.reviewed_by, l.decision_time, l.decision_reason,
+                   l.created_at, l.reviewed_by, l.decision_time, l.decision_reason,
                    u.name, u.phone, u.department,
                    rev.name AS reviewer_name
             FROM leaves l 
@@ -405,9 +525,12 @@ exports.getAllODs = (req, res) => {
 
         let query = `
             SELECT o.id, o.user_id, o.purpose, o.place, o.date, o.status, o.role,
-                   o.document_name, o.document_path, o.uploaded_at,
+                   o.document_name, o.document_path, o.document_mime, o.document_size, o.uploaded_at, o.created_at,
+                   CASE WHEN (o.document_path IS NOT NULL AND TRIM(o.document_path) != '')
+                          OR EXISTS (SELECT 1 FROM od_documents d WHERE d.od_id = o.id)
+                        THEN 1 ELSE 0 END AS has_attachment,
                    o.reviewed_by, o.decision_time, o.decision_reason,
-                   u.name, u.phone, u.department,
+                   u.name, u.phone, u.department, u.employee_id,
                    rev.name AS reviewer_name
             FROM od_requests o 
             LEFT JOIN users u ON o.user_id = u.id
@@ -544,11 +667,8 @@ exports.deleteOD = (req, res) => {
 
         // Clean up file if present
         if (od.document_path) {
-            const uploadDir = process.env.UPLOAD_DIR
-                ? path.resolve(process.env.UPLOAD_DIR)
-                : path.resolve(__dirname, '../uploads/od-documents/');
-            const filePath = path.resolve(uploadDir, od.document_path);
-            if (filePath.startsWith(uploadDir) && fs.existsSync(filePath)) {
+            const filePath = resolveSafeDiskPath(od.document_path);
+            if (filePath && fs.existsSync(filePath)) {
                 try {
                     fs.unlinkSync(filePath);
                 } catch (err) {
@@ -567,54 +687,15 @@ exports.deleteOD = (req, res) => {
 
 exports.viewODDocument = (req, res) => {
     try {
-        if (!req.user) {
-            return res.status(401).json({ error: 'Unauthorized' });
-        }
-        const { id } = req.params;
-        const od = db.prepare('SELECT * FROM od_requests WHERE id = ?').get(id);
-        if (!od) {
-            return res.status(404).json({ error: 'OD request not found' });
-        }
-        
-        // Authorization check: owner, admin, or principal for staff ODs
-        const userRole = req.user.role?.toLowerCase();
-        const isOwner = od.user_id === req.user.id;
-        const isAdmin = userRole === 'admin';
-        const isPrincipal = userRole === 'hoi' || userRole === 'principal';
-        const isPrincipalAuthorized = isPrincipal && (!od.role || od.role.toUpperCase() === 'STAFF');
+        const result = resolveAuthorizedODDocument(req, res, 'view');
+        if (!result) return;
+        const { stored } = result;
 
-        if (!isOwner && !isAdmin && !isPrincipalAuthorized) {
-            return res.status(403).json({ error: 'Access denied. You do not have permission to view this document.' });
-        }
-
-        if (!od.document_path) {
-            return res.status(404).json({ error: 'No document uploaded for this request.' });
-        }
-
-        const uploadDir = process.env.UPLOAD_DIR
-            ? path.resolve(process.env.UPLOAD_DIR)
-            : path.resolve(__dirname, '../uploads/od-documents/');
-        const filePath = path.resolve(uploadDir, od.document_path);
-
-        // Path traversal protection
-        if (!filePath.startsWith(uploadDir)) {
-            return res.status(400).json({ error: 'Invalid document path.' });
-        }
-
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ error: 'Document file not found on server.' });
-        }
-
-        // Determine correct content-type
-        const ext = path.extname(filePath).toLowerCase();
-        let contentType = 'application/octet-stream';
-        if (ext === '.pdf') contentType = 'application/pdf';
-        else if (ext === '.png') contentType = 'image/png';
-        else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
-
-        res.setHeader('Content-Type', contentType);
-        res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(od.document_name) + '"');
-        res.sendFile(filePath);
+        res.setHeader('Content-Type', stored.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(stored.filename)}"`);
+        res.send(stored.buffer);
     } catch (err) {
         console.error('Error viewing document:', err.message || err);
         res.status(500).json({ error: 'Failed to view document.' });
@@ -623,45 +704,15 @@ exports.viewODDocument = (req, res) => {
 
 exports.downloadODDocument = (req, res) => {
     try {
-        if (!req.user) {
-            return res.status(401).json({ error: 'Unauthorized' });
-        }
-        const { id } = req.params;
-        const od = db.prepare('SELECT * FROM od_requests WHERE id = ?').get(id);
-        if (!od) {
-            return res.status(404).json({ error: 'OD request not found' });
-        }
+        const result = resolveAuthorizedODDocument(req, res, 'download');
+        if (!result) return;
+        const { stored } = result;
 
-        // Authorization check: owner, admin, or principal for staff ODs
-        const userRole = req.user.role?.toLowerCase();
-        const isOwner = od.user_id === req.user.id;
-        const isAdmin = userRole === 'admin';
-        const isPrincipal = userRole === 'hoi' || userRole === 'principal';
-        const isPrincipalAuthorized = isPrincipal && (!od.role || od.role.toUpperCase() === 'STAFF');
-
-        if (!isOwner && !isAdmin && !isPrincipalAuthorized) {
-            return res.status(403).json({ error: 'Access denied. You do not have permission to download this document.' });
-        }
-
-        if (!od.document_path) {
-            return res.status(404).json({ error: 'No document uploaded for this request.' });
-        }
-
-        const uploadDir = process.env.UPLOAD_DIR
-            ? path.resolve(process.env.UPLOAD_DIR)
-            : path.resolve(__dirname, '../uploads/od-documents/');
-        const filePath = path.resolve(uploadDir, od.document_path);
-
-        // Path traversal protection
-        if (!filePath.startsWith(uploadDir)) {
-            return res.status(400).json({ error: 'Invalid document path.' });
-        }
-
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ error: 'Document file not found on server.' });
-        }
-
-        res.download(filePath, od.document_name);
+        res.setHeader('Content-Type', stored.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(stored.filename)}"`);
+        res.send(stored.buffer);
     } catch (err) {
         console.error('Error downloading document:', err.message || err);
         res.status(500).json({ error: 'Failed to download document.' });

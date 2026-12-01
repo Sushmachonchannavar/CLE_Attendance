@@ -92,7 +92,8 @@ app.use(cors({
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-device-id', 'x-refresh-token', 'X-Device-Id', 'X-Refresh-Token']
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-device-id', 'x-refresh-token', 'X-Device-Id', 'X-Refresh-Token'],
+    exposedHeaders: ['Content-Disposition']
 }));
 
 app.use(cookieParser());

@@ -1,6 +1,7 @@
 const db = require('../database');
 const ExcelJS = require('exceljs');
 const { getKolkataDate, isValidDateString } = require('../utils/time');
+const { computeMonthlyStaffSummary, computeMonthlyLeaveODRegister } = require('../utils/calendar');
 
 exports.getStaffCount = (req, res) => {
     try {
@@ -195,6 +196,43 @@ exports.getMonthlyReport = (req, res) => {
     }
 };
 
+exports.getMonthlySummary = (req, res) => {
+    try {
+        const { month, year } = req.query;
+        const m = parseInt(month, 10);
+        const y = parseInt(year, 10);
+
+        if (isNaN(m) || isNaN(y) || m < 1 || m > 12 || y < 2000 || y > 2100) {
+            return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
+        }
+
+        const summary = computeMonthlyStaffSummary(y, m, db);
+
+        const dailyRecords = db.prepare(`
+            SELECT a.*, u.name 
+            FROM attendance a
+            JOIN users u ON a.user_id = u.id
+            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?
+            ORDER BY date ASC
+        `).all(summary.startDate, summary.endDate);
+
+        res.json({
+            month: summary.month,
+            year: summary.year,
+            daysInMonth: summary.daysInMonth,
+            totalWorkingDays: summary.totalWorkingDays,
+            sundaysCount: summary.sundaysCount,
+            holidaysCount: summary.holidaysCount,
+            holidays: summary.holidays,
+            staffSummary: summary.staffSummary,
+            dailyRecords
+        });
+    } catch (err) {
+        console.error('Error generating monthly summary:', err.message || err);
+        res.status(500).json({ error: 'Failed to generate monthly summary.' });
+    }
+};
+
 exports.downloadMonthlyReport = async (req, res) => {
     try {
         const { month, year } = req.query;
@@ -205,9 +243,7 @@ exports.downloadMonthlyReport = async (req, res) => {
             return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
         }
 
-        const lastDay = new Date(y, m, 0).getDate();
-        const startDate = `${y}-${m.toString().padStart(2, '0')}-01`;
-        const endDate = `${y}-${m.toString().padStart(2, '0')}-${lastDay.toString().padStart(2, '0')}`;
+        const summary = computeMonthlyStaffSummary(y, m, db);
 
         const attendance = db.prepare(`
             SELECT a.*, u.name 
@@ -215,13 +251,56 @@ exports.downloadMonthlyReport = async (req, res) => {
             JOIN users u ON a.user_id = u.id
             WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?
             ORDER BY date ASC
-        `).all(startDate, endDate);
+        `).all(summary.startDate, summary.endDate);
 
         const workbook = new ExcelJS.Workbook();
-        const worksheet = workbook.addWorksheet('Monthly Report');
+
+        // Sheet 1: Monthly Working Days & Attendance Summary
+        const summarySheet = workbook.addWorksheet('Monthly Summary');
+        const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+
+        summarySheet.addRow([`CLE Society - Monthly Attendance Summary (${monthLabel} ${y})`]);
+        summarySheet.addRow(['Total Working Days', summary.totalWorkingDays, 'Calendar Days', summary.daysInMonth]);
+        summarySheet.addRow(['Sundays Excluded', summary.sundaysCount, 'Government/College Holidays Excluded', summary.holidaysCount]);
+
+        const nonSundayHolidays = summary.holidays.filter(h => !h.onSunday);
+        if (nonSundayHolidays.length > 0) {
+            summarySheet.addRow([
+                'Excluded Holidays',
+                nonSundayHolidays.map(h => `${h.date} (${h.name})`).join(', ')
+            ]);
+        }
+        summarySheet.addRow([]);
+
+        const headerRow = summarySheet.addRow([
+            'Staff Member',
+            'Total Working Days',
+            'Actual Present Days',
+            'Absent Days'
+        ]);
+        headerRow.font = { bold: true };
+
+        summarySheet.columns = [
+            { width: 28 },
+            { width: 20 },
+            { width: 20 },
+            { width: 16 }
+        ];
+
+        summary.staffSummary.forEach(staff => {
+            summarySheet.addRow([
+                staff.name,
+                staff.totalWorkingDays,
+                staff.actualPresentDays,
+                staff.absentDays
+            ]);
+        });
+
+        // Sheet 2: Detailed Daily Attendance Logs (preserved)
+        const worksheet = workbook.addWorksheet('Daily Attendance Logs');
 
         worksheet.columns = [
-            { header: 'Name', key: 'name', width: 20 },
+            { header: 'Name', key: 'name', width: 24 },
             { header: 'Date', key: 'date', width: 15 },
             { header: 'In Time', key: 'punch_in_time', width: 15 },
             { header: 'Out Time', key: 'punch_out_time', width: 15 },
@@ -246,6 +325,150 @@ exports.downloadMonthlyReport = async (req, res) => {
     } catch (err) {
         console.error('Error downloading monthly report:', err.message || err);
         res.status(500).json({ error: 'Failed to download monthly report.' });
+    }
+};
+
+exports.getMonthlyLeaveODRegister = (req, res) => {
+    try {
+        const { month, year } = req.query;
+        const m = parseInt(month, 10);
+        const y = parseInt(year, 10);
+
+        if (isNaN(m) || isNaN(y) || m < 1 || m > 12 || y < 2000 || y > 2100) {
+            return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
+        }
+
+        const register = computeMonthlyLeaveODRegister(y, m, db, req.user || {});
+        res.json(register);
+    } catch (err) {
+        console.error('Error generating monthly leave/OD register:', err.message || err);
+        res.status(500).json({ error: 'Failed to generate monthly leave and OD register.' });
+    }
+};
+
+exports.downloadMonthlyLeaveODRegister = async (req, res) => {
+    try {
+        const { month, year } = req.query;
+        const m = parseInt(month, 10);
+        const y = parseInt(year, 10);
+
+        if (isNaN(m) || isNaN(y) || m < 1 || m > 12 || y < 2000 || y > 2100) {
+            return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
+        }
+
+        const register = computeMonthlyLeaveODRegister(y, m, db, req.user || {});
+        const workbook = new ExcelJS.Workbook();
+        const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+
+        // Sheet 1: Per-Staff Leave & OD Days Summary
+        const summarySheet = workbook.addWorksheet('Staff Summary');
+        summarySheet.addRow([`CLE Society - Monthly Leave & OD Register (${monthLabel} ${y})`]);
+        summarySheet.addRow([
+            'Pending Applications', register.counts.pending,
+            'Approved Applications', register.counts.approved,
+            'Rejected Applications', register.counts.rejected
+        ]);
+        summarySheet.addRow([]);
+
+        const summaryHeader = summarySheet.addRow([
+            'Staff Member',
+            'Department',
+            'Total Leave Days',
+            'Total OD Days',
+            'Pending',
+            'Approved',
+            'Rejected',
+            'Total Applications'
+        ]);
+        summaryHeader.font = { bold: true };
+        summarySheet.columns = [
+            { width: 26 },
+            { width: 20 },
+            { width: 18 },
+            { width: 16 },
+            { width: 12 },
+            { width: 12 },
+            { width: 12 },
+            { width: 18 }
+        ];
+
+        register.staffSummary.forEach((s) => {
+            summarySheet.addRow([
+                s.name,
+                s.department,
+                s.totalLeaveDays,
+                s.totalODDays,
+                s.pendingCount,
+                s.approvedCount,
+                s.rejectedCount,
+                s.totalApplications
+            ]);
+        });
+
+        const addApplicationsSheet = (sheetName, rows, includeReviewer) => {
+            const sheet = workbook.addWorksheet(sheetName);
+            const headers = [
+                'Staff Member',
+                'Department',
+                'Category',
+                'Type / Place',
+                'Application Date',
+                'Start Date',
+                'End Date',
+                'Duration (Days)',
+                'Days in Month',
+                'Reason / Purpose',
+                'Attachment',
+                'Status'
+            ];
+            if (includeReviewer) {
+                headers.push('Reviewed By', 'Decision Time', 'Reviewer Notes');
+            }
+            const hRow = sheet.addRow(headers);
+            hRow.font = { bold: true };
+            sheet.columns = headers.map((h) => ({ width: Math.max(16, h.length + 6) }));
+
+            rows.forEach((item) => {
+                const attachmentLabel = item.category === 'od'
+                    ? (item.hasAttachment ? (item.documentName || 'Attached') : 'None')
+                    : '—';
+                const rowVals = [
+                    item.staffName,
+                    item.department,
+                    item.categoryLabel,
+                    item.typeOrPlace,
+                    item.applicationDate ? String(item.applicationDate).split('T')[0] : '—',
+                    item.startDate,
+                    item.endDate,
+                    item.durationDays,
+                    item.daysInSelectedMonth,
+                    item.reason,
+                    attachmentLabel,
+                    item.status.toUpperCase()
+                ];
+                if (includeReviewer) {
+                    rowVals.push(
+                        item.reviewerName || '—',
+                        item.decisionTime ? String(item.decisionTime).split('T')[0] : '—',
+                        item.decisionReason || '—'
+                    );
+                }
+                sheet.addRow(rowVals);
+            });
+        };
+
+        addApplicationsSheet('Pending Applications', register.pending, false);
+        addApplicationsSheet('Approved Applications', register.approved, true);
+        addApplicationsSheet('Rejected Applications', register.rejected, true);
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename=Monthly_Leave_OD_Register_${m}_${y}.xlsx`);
+
+        await workbook.xlsx.write(res);
+        res.end();
+    } catch (err) {
+        console.error('Error downloading monthly leave/OD register:', err.message || err);
+        res.status(500).json({ error: 'Failed to download monthly leave and OD register.' });
     }
 };
 
