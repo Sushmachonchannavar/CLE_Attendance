@@ -30,14 +30,18 @@ const LeaveRequests = () => {
     }, [fetchLeaves]);
 
     const updateLeaveStatus = async (id, status) => {
+        // Optimistically update status immediately
+        setLeaves(prev => prev.map(l => (l.id === id || String(l.id) === String(id)) ? { ...l, status } : l));
         try {
             await api.put(`/requests/leaves/${id}`, { status });
-            alert('Leave status updated successfully!');
-            fetchLeaves();
+            // Background sync
+            const res = await api.get(`/requests/leaves/all?role=${activeRoleFilter}`);
+            setLeaves(res.data || []);
         } catch (err) {
             const errorMessage = err.response?.data?.error || err.message || 'Failed to update leave status';
             alert(`Error: ${errorMessage}`);
             console.error('Leave update error:', err);
+            fetchLeaves();
         }
     };
 

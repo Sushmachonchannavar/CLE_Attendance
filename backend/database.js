@@ -35,7 +35,14 @@ if (process.env.NODE_ENV !== 'test') {
     restoreLatestBackupIfExists(dbPath);
 }
 
-console.log(`[DATABASE] Opening SQLite database: ${dbPath} (exists: ${fs.existsSync(dbPath)}) (mode: ${process.env.NODE_ENV || 'development'})`);
+const dbExistsBeforeOpen = fs.existsSync(dbPath) && fs.statSync(dbPath).size > 0;
+console.log(`[DATABASE] Opening SQLite database: ${dbPath} (exists: ${dbExistsBeforeOpen}) (mode: ${process.env.NODE_ENV || 'development'})`);
+
+if (process.env.NODE_ENV === 'production' && !dbExistsBeforeOpen) {
+    console.warn(`[DATABASE PERSISTENCE WARNING] Database file was not found on disk at: ${dbPath}`);
+    console.warn(`[DATABASE PERSISTENCE WARNING] If hosted on Render Free Tier, note that the local filesystem is ephemeral and resets on each redeploy/spindown.`);
+    console.warn(`[DATABASE PERSISTENCE WARNING] For permanent SQLite persistence on Render, a Persistent Disk must be attached to ${dbDir} under the Starter plan.`);
+}
 
 const db = new Database(dbPath);
 

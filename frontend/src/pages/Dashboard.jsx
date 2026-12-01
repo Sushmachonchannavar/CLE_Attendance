@@ -12,6 +12,7 @@ import {
     ClipboardX,
     ShieldAlert,
     ArrowRight,
+    ArrowLeft,
     BookOpen,
     Clock,
     Calendar,
@@ -22,13 +23,23 @@ import {
     Sparkles,
     X,
     Phone,
-    UserCog
+    UserCog,
+    Filter
 } from 'lucide-react';
 
 const isAdminRole = (role) => {
     if (!role) return false;
     const r = role.toString().toLowerCase();
     return r === 'admin' || r === 'hoi' || r === 'principal';
+};
+
+const isStaffPresentRecord = (u) => {
+    const st = (u?.status || '').toLowerCase().trim();
+    if (st === 'present' || st === 'late' || st === 'on_time' || st === 'half_day' || st === 'checked_in') {
+        return true;
+    }
+    const hasPunchIn = Boolean(u?.punch_in && u.punch_in !== '-' && u.punch_in !== '—');
+    return hasPunchIn && st !== 'absent' && st !== 'leave' && st !== 'od';
 };
 
 const getInitialDate = () => getTodayDate();
@@ -38,6 +49,7 @@ const Dashboard = () => {
     const todayDate = React.useMemo(() => getInitialDate(), []);
     const [selectedDate, setSelectedDate] = useState(todayDate);
     const [dailyReport, setDailyReport] = useState([]);
+    const [reportLoaded, setReportLoaded] = useState(false);
     const [dbSummary, setDbSummary] = useState(() => {
         try {
             const cached = sessionStorage.getItem('cle_db_summary');
@@ -59,6 +71,7 @@ const Dashboard = () => {
     const [actionLoading, setActionLoading] = useState({});
     const [activeCardModal, setActiveCardModal] = useState(null);
     const [activeStaffFilter, setActiveStaffFilter] = useState('all');
+    const [activeReportTab, setActiveReportTab] = useState('all');
 
     const loadDashboardData = React.useCallback(async (targetDate = selectedDate) => {
         if (!user || !isAdminRole(user.role)) return;
@@ -83,17 +96,18 @@ const Dashboard = () => {
                     return r === 'staff' || !r;
                 });
                 setDailyReport(staffOnly);
+                setReportLoaded(true);
                 if (resData.summary) {
                     setDbSummary(resData.summary);
                     if (typeof resData.summary.totalStaff === 'number') {
                         setStaffCount(resData.summary.totalStaff);
                         try {
                             sessionStorage.setItem('cle_staff_count', String(resData.summary.totalStaff));
-                        } catch {}
+                        } catch { }
                     }
                     try {
                         sessionStorage.setItem('cle_db_summary', JSON.stringify(resData.summary));
-                    } catch {}
+                    } catch { }
                 }
             }
             if (results[1].status === 'fulfilled') setLeaves(results[1].value.data || []);
@@ -103,7 +117,7 @@ const Dashboard = () => {
                 setStaffCount(liveCount);
                 try {
                     sessionStorage.setItem('cle_staff_count', String(liveCount));
-                } catch {}
+                } catch { }
             }
         } catch (err) {
             console.error('Failed to fetch dashboard data', err);
@@ -131,11 +145,14 @@ const Dashboard = () => {
 
     const handleUpdateLeaveStatus = async (id, newStatus) => {
         setActionLoading(prev => ({ ...prev, [`leave-${id}`]: true }));
+        // Optimistically remove/update the specific item immediately so it vanishes without waiting for network response
+        setLeaves(prev => prev.map(l => (l.id === id || String(l.id) === String(id)) ? { ...l, status: newStatus } : l));
         try {
             await api.put(`/requests/leaves/${id}`, { status: newStatus });
-            setLeaves(prev => prev.map(l => l.id === id ? { ...l, status: newStatus } : l));
             await loadDashboardData();
         } catch (err) {
+            // Revert on failure by reloading true server state
+            await loadDashboardData();
             const msg = err.response?.data?.error || err.message || 'Failed to update leave status';
             alert(`Error: ${msg}`);
             console.error('Failed to update leave status', err);
@@ -146,11 +163,14 @@ const Dashboard = () => {
 
     const handleUpdateODStatus = async (id, newStatus) => {
         setActionLoading(prev => ({ ...prev, [`od-${id}`]: true }));
+        // Optimistically remove/update the specific item immediately so it vanishes without waiting for network response
+        setOds(prev => prev.map(o => (o.id === id || String(o.id) === String(id)) ? { ...o, status: newStatus } : o));
         try {
             await api.put(`/requests/od/${id}`, { status: newStatus });
-            setOds(prev => prev.map(o => o.id === id ? { ...o, status: newStatus } : o));
             await loadDashboardData();
         } catch (err) {
+            // Revert on failure by reloading true server state
+            await loadDashboardData();
             const msg = err.response?.data?.error || err.message || 'Failed to update OD status';
             alert(`Error: ${msg}`);
             console.error('Failed to update OD status', err);
@@ -174,16 +194,30 @@ const Dashboard = () => {
         if (cardType === 'total_staff') {
             setActiveStaffFilter('all');
             setActiveCardModal('total_staff');
+            loadDashboardData(selectedDate);
         } else if (cardType === 'present_today') {
             setActiveStaffFilter('present');
             setActiveCardModal('present_today');
+            loadDashboardData(selectedDate);
         } else if (cardType === 'absent_today') {
             setActiveStaffFilter('absent');
             setActiveCardModal('absent_today');
+            loadDashboardData(selectedDate);
         } else if (cardType === 'pending_leaves') {
+            setActiveReportTab('pending_leaves');
             setActiveCardModal('pending_leaves');
         } else if (cardType === 'pending_ods') {
+            setActiveReportTab('pending_ods');
             setActiveCardModal('pending_ods');
+        } else if (cardType === 'approved_requests') {
+            setActiveReportTab('approved');
+            setActiveCardModal('approved_requests');
+        } else if (cardType === 'rejected_requests') {
+            setActiveReportTab('rejected');
+            setActiveCardModal('rejected_requests');
+        } else if (cardType === 'leave_od_report') {
+            setActiveReportTab('all');
+            setActiveCardModal('leave_od_report');
         }
     };
 
@@ -195,40 +229,107 @@ const Dashboard = () => {
         const n = (u.name || '').toLowerCase();
         if (r === 'admin' || r === 'hoi' || r === 'principal') return false;
         if (n.includes('administrator') || n.includes('principal')) return false;
-        return r === 'staff';
+        return r === 'staff' || !r;
     });
+    const presentStaffList = staffReport.filter(isStaffPresentRecord);
     const dbStaffCount = Math.max(staffCount ?? 0, dbSummary?.totalStaff ?? 0, staffReport.length);
+
+    const userRole = (user?.role || '').toString().toLowerCase().trim();
+    const isPrincipal = userRole === 'hoi' || userRole === 'principal';
+    const isAdmin = userRole === 'admin' || userRole === 'administrator';
+    const isStaff = !isPrincipal && !isAdmin;
+
+    const roleName = isPrincipal ? 'Principal' : isAdmin ? 'Administrator' : 'Faculty Member';
+
+    // Pending Staff Leaves (strictly pending requests awaiting review)
+    const pendingStaffLeaves = leaves.filter(l =>
+        (isAdmin ? true : l.user_id !== user?.id) &&
+        (isAdmin ? true : (!l.role || l.role.toUpperCase() === 'STAFF')) &&
+        (!l.status || l.status.toLowerCase() === 'pending')
+    );
+
+    // Pending Staff ODs (strictly pending requests awaiting review)
+    const pendingStaffODs = ods.filter(o =>
+        (isAdmin ? true : o.user_id !== user?.id) &&
+        (isAdmin ? true : (!o.role || o.role.toUpperCase() === 'STAFF')) &&
+        (!o.status || o.status.toLowerCase() === 'pending')
+    );
 
     // Admin role calculations
     const totalStaffAdmin = dbStaffCount;
-    const pendingLeavesAdmin = leaves.filter(l => !l.status || l.status.toLowerCase() === 'pending').length;
-    const pendingODsAdmin = ods.filter(o => !o.status || o.status.toLowerCase() === 'pending').length;
-    const approvedRequestsAdmin = leaves.filter(l => l.status?.toLowerCase() === 'approved').length +
-                             ods.filter(o => o.status?.toLowerCase() === 'approved').length;
-    const rejectedRequestsAdmin = leaves.filter(l => l.status?.toLowerCase() === 'rejected').length +
-                             ods.filter(o => o.status?.toLowerCase() === 'rejected').length;
+    const pendingLeavesAdmin = pendingStaffLeaves.length;
+    const pendingODsAdmin = pendingStaffODs.length;
+    const approvedRequestsAdmin = leaves.filter(l => (isAdmin ? true : (!l.role || l.role.toUpperCase() === 'STAFF')) && l.status?.toLowerCase() === 'approved').length +
+        ods.filter(o => (isAdmin ? true : (!o.role || o.role.toUpperCase() === 'STAFF')) && o.status?.toLowerCase() === 'approved').length;
+    const rejectedRequestsAdmin = leaves.filter(l => (isAdmin ? true : (!l.role || l.role.toUpperCase() === 'STAFF')) && l.status?.toLowerCase() === 'rejected').length +
+        ods.filter(o => (isAdmin ? true : (!o.role || o.role.toUpperCase() === 'STAFF')) && o.status?.toLowerCase() === 'rejected').length;
 
-    // Principal (hoi) role calculations - Direct DB calculations with fallback to filtered report
+    // Consolidated Staff Applications List for Reports
+    const consolidatedApplications = [
+        ...leaves.filter(l => isAdmin ? true : (!l.role || l.role.toUpperCase() === 'STAFF')).map(l => ({
+            id: `leave-${l.id}`,
+            rawId: l.id,
+            category: 'leave',
+            categoryLabel: `${l.type || 'Staff'} Leave`,
+            name: l.name || 'Staff Member',
+            employee_id: l.employee_id || '—',
+            department: l.department || 'Academic',
+            phone: l.phone || '—',
+            description: l.reason || '—',
+            typeDetail: l.type || 'Leave',
+            dates: l.start_date === l.end_date ? l.start_date : `${l.start_date} → ${l.end_date}`,
+            startDate: l.start_date,
+            endDate: l.end_date,
+            applicationDate: l.created_at ? new Date(l.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : (l.start_date || '—'),
+            status: (l.status || 'pending').toLowerCase(),
+            reviewerName: l.reviewer_name || null,
+            decisionTime: l.decision_time || null,
+            decisionReason: l.decision_reason || null
+        })),
+        ...ods.filter(o => isAdmin ? true : (!o.role || o.role.toUpperCase() === 'STAFF')).map(o => ({
+            id: `od-${o.id}`,
+            rawId: o.id,
+            category: 'od',
+            categoryLabel: 'Official Duty (OD)',
+            name: o.name || 'Staff Member',
+            employee_id: o.employee_id || '—',
+            department: o.department || 'Academic',
+            phone: o.phone || '—',
+            description: `${o.place ? o.place + ': ' : ''}${o.purpose || 'Official Duty'}`,
+            typeDetail: o.place || 'Official Duty',
+            dates: o.date,
+            startDate: o.date,
+            endDate: o.date,
+            applicationDate: o.uploaded_at ? new Date(o.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : (o.date || '—'),
+            documentName: o.document_name || null,
+            status: (o.status || 'pending').toLowerCase(),
+            reviewerName: o.reviewer_name || null,
+            decisionTime: o.decision_time || null,
+            decisionReason: o.decision_reason || null
+        }))
+    ].sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+
+    // Principal (hoi) role calculations - Direct DB calculations synchronized with report records
     const totalStaffPrincipal = dbStaffCount;
-    const presentStaffPrincipal = dbSummary?.present !== undefined 
-        ? dbSummary.present 
-        : staffReport.filter(u => u.status === 'present' || u.status === 'late').length;
-    const absentStaffPrincipal = dbSummary?.absent !== undefined 
-        ? dbSummary.absent 
-        : staffReport.filter(u => u.status === 'absent').length;
-    const leaveStaffPrincipal = dbSummary?.onLeave !== undefined 
-        ? dbSummary.onLeave 
-        : staffReport.filter(u => u.status === 'leave').length;
-    const odStaffPrincipal = dbSummary?.onOD !== undefined 
-        ? dbSummary.onOD 
-        : staffReport.filter(u => u.status === 'od').length;
+    const presentStaffPrincipal = reportLoaded
+        ? presentStaffList.length
+        : (dbSummary?.present !== undefined ? dbSummary.present : presentStaffList.length);
+    const absentStaffPrincipal = dbSummary?.absent !== undefined
+        ? dbSummary.absent
+        : staffReport.filter(u => (u?.status || '').toLowerCase().trim() === 'absent').length;
+    const leaveStaffPrincipal = dbSummary?.onLeave !== undefined
+        ? dbSummary.onLeave
+        : staffReport.filter(u => (u?.status || '').toLowerCase().trim() === 'leave').length;
+    const odStaffPrincipal = dbSummary?.onOD !== undefined
+        ? dbSummary.onOD
+        : staffReport.filter(u => (u?.status || '').toLowerCase().trim() === 'od').length;
 
-    const pendingLeavesPrincipal = leaves.filter(l => l.role?.toUpperCase() === 'STAFF' && (!l.status || l.status.toLowerCase() === 'pending')).length;
-    const pendingODsPrincipal = ods.filter(o => o.role?.toUpperCase() === 'STAFF' && (!o.status || o.status.toLowerCase() === 'pending')).length;
+    const pendingLeavesPrincipal = pendingStaffLeaves.length;
+    const pendingODsPrincipal = pendingStaffODs.length;
 
     const displayedStaffReport = staffReport.filter(staff => {
-        if (activeStaffFilter === 'present') return staff.status === 'present' || staff.status === 'late';
-        if (activeStaffFilter === 'absent') return staff.status === 'absent';
+        if (activeStaffFilter === 'present') return isStaffPresentRecord(staff);
+        if (activeStaffFilter === 'absent') return (staff?.status || '').toLowerCase().trim() === 'absent';
         return true;
     });
 
@@ -239,13 +340,6 @@ const Dashboard = () => {
         month: 'long',
         day: 'numeric'
     });
-
-    const userRole = (user?.role || '').toString().toLowerCase().trim();
-    const isPrincipal = userRole === 'hoi' || userRole === 'principal';
-    const isAdmin = userRole === 'admin' || userRole === 'administrator';
-    const isStaff = !isPrincipal && !isAdmin;
-
-    const roleName = isPrincipal ? 'Principal' : isAdmin ? 'Administrator' : 'Faculty Member';
 
     return (
         <Layout>
@@ -295,8 +389,8 @@ const Dashboard = () => {
                 <div>
                     <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-800 tracking-tight">Dashboard</h3>
                     <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                        {isSelectedDateToday 
-                            ? 'Overview of real-time attendance and administrative activity' 
+                        {isSelectedDateToday
+                            ? 'Overview of real-time attendance and administrative activity'
                             : `Viewing historical attendance ledger for ${selectedDate}`}
                     </p>
                 </div>
@@ -347,7 +441,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="card-total-staff"
                             onClick={() => handleCardClick('total_staff')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('total_staff')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('total_staff'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-blue-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
@@ -365,7 +459,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="card-present-today"
                             onClick={() => handleCardClick('present_today')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('present_today')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('present_today'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-emerald-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
@@ -385,7 +479,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="card-absent-today"
                             onClick={() => handleCardClick('absent_today')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('absent_today')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('absent_today'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-rose-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
@@ -405,7 +499,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="card-pending-leaves"
                             onClick={() => handleCardClick('pending_leaves')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('pending_leaves')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('pending_leaves'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-amber-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
@@ -423,7 +517,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="card-pending-ods"
                             onClick={() => handleCardClick('pending_ods')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('pending_ods')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('pending_ods'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-indigo-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
@@ -538,12 +632,11 @@ const Dashboard = () => {
                                                     <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">{staff.name}</td>
                                                     <td className="px-4 py-3.5 text-sm text-slate-500 whitespace-nowrap align-middle">{staff.department}</td>
                                                     <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
-                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
-                                                            staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                                                            staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                                                            staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                                                            staff.status === 'od' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-700'
-                                                        }`}>
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                                                                staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                                                                    staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
+                                                                        staff.status === 'od' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-700'
+                                                            }`}>
                                                             {staff.status}
                                                         </span>
                                                     </td>
@@ -575,83 +668,79 @@ const Dashboard = () => {
                                 <p className="text-xs text-slate-500 mt-0.5">Review and authorize faculty & staff leave requests</p>
                             </div>
                             <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full self-start sm:self-auto">
-                                {leaves.filter(l => l.user_id !== user?.id && (!l.role || l.role.toUpperCase() === 'STAFF') && (!l.status || l.status.toLowerCase() === 'pending')).length} Pending Review
+                                {pendingStaffLeaves.length} Pending Review
                             </span>
                         </div>
 
-                        {leaves.filter(l => l.user_id !== user?.id && (!l.role || l.role.toUpperCase() === 'STAFF')).length === 0 ? (
+                        {pendingStaffLeaves.length === 0 ? (
                             <div className="text-center py-10 text-slate-400">
                                 <Calendar className="w-10 h-10 mx-auto mb-2 opacity-30 text-slate-500" />
-                                <p className="text-xs font-semibold text-slate-600">No staff leave applications submitted.</p>
+                                <p className="text-xs font-semibold text-slate-600">No pending staff leave applications awaiting review.</p>
                             </div>
                         ) : (
                             <div className="overflow-x-auto custom-scrollbar">
                                 <table className="min-w-full leading-normal border-collapse">
                                     <thead>
                                         <tr>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Leave Type</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Dates</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Decision</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Leave Type</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Dates</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
-                                        {leaves.filter(l => l.user_id !== user?.id && (!l.role || l.role.toUpperCase() === 'STAFF')).map((leave) => {
+                                        {pendingStaffLeaves.map((leave) => {
                                             const badge = getStatusBadge(leave.status);
                                             const isActing = actionLoading[`leave-${leave.id}`];
                                             return (
                                                 <tr key={leave.id} data-testid={`staff-leave-row-${leave.id}`} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                        <div>{leave.name || 'Staff Member'}</div>
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                        <div className="font-bold text-slate-900">{leave.name || 'Staff Member'}</div>
                                                         <div className="text-xs text-slate-400 font-normal">{leave.department || 'Academic'}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm font-medium text-slate-700 capitalize">
+                                                    <td className="px-4 py-3.5 text-sm font-medium text-slate-700 capitalize whitespace-nowrap align-middle">
                                                         {leave.type}
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-semibold text-slate-600">
+                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">
                                                         <span>{leave.start_date}</span>
                                                         {leave.start_date !== leave.end_date && (
                                                             <span> → {leave.end_date}</span>
                                                         )}
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={leave.reason}>
+                                                    <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={leave.reason}>
                                                         {leave.reason || '—'}
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm">
-                                                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${badge.className}`}>
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${badge.className}`}>
                                                             {badge.label}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm text-right">
+                                                    <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
                                                         <div className="flex items-center justify-end gap-2">
-                                                            {leave.status !== 'approved' && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`approve-leave-${leave.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                    title="Approve Leave"
-                                                                >
-                                                                    <CheckCircle className="w-3.5 h-3.5" />
-                                                                    Approve
-                                                                </button>
-                                                            )}
-                                                            {leave.status !== 'rejected' && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`reject-leave-${leave.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                    title="Reject Leave"
-                                                                >
-                                                                    <XCircle className="w-3.5 h-3.5" />
-                                                                    Reject
-                                                                </button>
-                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                data-testid={`approve-leave-${leave.id}`}
+                                                                disabled={isActing}
+                                                                onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
+                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                title="Approve Leave"
+                                                            >
+                                                                <CheckCircle className="w-3.5 h-3.5" />
+                                                                Approve
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                data-testid={`reject-leave-${leave.id}`}
+                                                                disabled={isActing}
+                                                                onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
+                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                title="Reject Leave"
+                                                            >
+                                                                <XCircle className="w-3.5 h-3.5" />
+                                                                Reject
+                                                            </button>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -674,80 +763,76 @@ const Dashboard = () => {
                                 <p className="text-xs text-slate-500 mt-0.5">Review and authorize official duty submissions</p>
                             </div>
                             <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full self-start sm:self-auto">
-                                {ods.filter(o => o.user_id !== user?.id && (!o.role || o.role.toUpperCase() === 'STAFF') && (!o.status || o.status.toLowerCase() === 'pending')).length} Pending Review
+                                {pendingStaffODs.length} Pending Review
                             </span>
                         </div>
 
-                        {ods.filter(o => o.user_id !== user?.id && (!o.role || o.role.toUpperCase() === 'STAFF')).length === 0 ? (
+                        {pendingStaffODs.length === 0 ? (
                             <div className="text-center py-10 text-slate-400">
                                 <FileText className="w-10 h-10 mx-auto mb-2 opacity-30 text-slate-500" />
-                                <p className="text-xs font-semibold text-slate-600">No staff OD requests submitted.</p>
+                                <p className="text-xs font-semibold text-slate-600">No pending staff OD requests awaiting review.</p>
                             </div>
                         ) : (
                             <div className="overflow-x-auto custom-scrollbar">
                                 <table className="min-w-full leading-normal border-collapse">
                                     <thead>
                                         <tr>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl">Staff Member</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Date</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Place</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
-                                            <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl">Decision</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Date</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Place</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
-                                        {ods.filter(o => o.user_id !== user?.id && (!o.role || o.role.toUpperCase() === 'STAFF')).map((od) => {
+                                        {pendingStaffODs.map((od) => {
                                             const badge = getStatusBadge(od.status);
                                             const isActing = actionLoading[`od-${od.id}`];
                                             return (
                                                 <tr key={od.id} data-testid={`staff-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3 text-sm font-semibold text-slate-800">
-                                                        <div>{od.name || 'Staff Member'}</div>
+                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                        <div className="font-bold text-slate-900">{od.name || 'Staff Member'}</div>
                                                         <div className="text-xs text-slate-400 font-normal">{od.department || 'Academic'}</div>
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs font-semibold text-slate-600">
+                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">
                                                         {od.date}
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm font-medium text-slate-700">
+                                                    <td className="px-4 py-3.5 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">
                                                         {od.place}
                                                     </td>
-                                                    <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate" title={od.purpose}>
+                                                    <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={od.purpose}>
                                                         {od.purpose || '—'}
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm">
-                                                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${badge.className}`}>
+                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${badge.className}`}>
                                                             {badge.label}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-sm text-right">
+                                                    <td className="px-4 py-3.5 text-sm text-right whitespace-nowrap align-middle">
                                                         <div className="flex items-center justify-end gap-2">
-                                                            {od.status !== 'approved' && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`approve-od-${od.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateODStatus(od.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                    title="Approve OD"
-                                                                >
-                                                                    <CheckCircle className="w-3.5 h-3.5" />
-                                                                    Approve
-                                                                </button>
-                                                            )}
-                                                            {od.status !== 'rejected' && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`reject-od-${od.id}`}
-                                                                    disabled={isActing}
-                                                                    onClick={() => handleUpdateODStatus(od.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                                                                    title="Reject OD"
-                                                                >
-                                                                    <XCircle className="w-3.5 h-3.5" />
-                                                                    Reject
-                                                                </button>
-                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                data-testid={`approve-od-${od.id}`}
+                                                                disabled={isActing}
+                                                                onClick={() => handleUpdateODStatus(od.id, 'approved')}
+                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                title="Approve OD"
+                                                            >
+                                                                <CheckCircle className="w-3.5 h-3.5" />
+                                                                Approve
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                data-testid={`reject-od-${od.id}`}
+                                                                disabled={isActing}
+                                                                onClick={() => handleUpdateODStatus(od.id, 'rejected')}
+                                                                className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                title="Reject OD"
+                                                            >
+                                                                <XCircle className="w-3.5 h-3.5" />
+                                                                Reject
+                                                            </button>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -770,7 +855,7 @@ const Dashboard = () => {
                             tabIndex={0}
                             data-testid="admin-card-total-staff"
                             onClick={() => handleCardClick('total_staff')}
-                            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleCardClick('total_staff')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('total_staff'); } }}
                             className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-blue-400 active:scale-[0.99] transition-all cursor-pointer h-full"
                         >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-blue-50 text-blue-700 rounded-2xl border border-blue-100 shrink-0 flex items-center justify-center">
@@ -783,7 +868,14 @@ const Dashboard = () => {
                         </div>
 
                         {/* Pending Leave Requests */}
-                        <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            data-testid="admin-card-pending-leaves"
+                            onClick={() => handleCardClick('pending_leaves')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('pending_leaves'); } }}
+                            className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-amber-400 active:scale-[0.99] transition-all cursor-pointer h-full"
+                        >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-amber-50 text-amber-600 rounded-2xl border border-amber-100 shrink-0 flex items-center justify-center">
                                 <FileClock className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
@@ -794,7 +886,14 @@ const Dashboard = () => {
                         </div>
 
                         {/* Pending OD Requests */}
-                        <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            data-testid="admin-card-pending-ods"
+                            onClick={() => handleCardClick('pending_ods')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('pending_ods'); } }}
+                            className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-indigo-400 active:scale-[0.99] transition-all cursor-pointer h-full"
+                        >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0 flex items-center justify-center">
                                 <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
@@ -805,7 +904,14 @@ const Dashboard = () => {
                         </div>
 
                         {/* Approved Requests */}
-                        <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            data-testid="admin-card-approved-requests"
+                            onClick={() => handleCardClick('approved_requests')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('approved_requests'); } }}
+                            className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-emerald-400 active:scale-[0.99] transition-all cursor-pointer h-full"
+                        >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-100 shrink-0 flex items-center justify-center">
                                 <ClipboardCheck className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
@@ -816,7 +922,14 @@ const Dashboard = () => {
                         </div>
 
                         {/* Rejected Requests */}
-                        <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md transition-shadow h-full">
+                        <div
+                            role="button"
+                            tabIndex={0}
+                            data-testid="admin-card-rejected-requests"
+                            onClick={() => handleCardClick('rejected_requests')}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick('rejected_requests'); } }}
+                            className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-3.5 sm:gap-4 hover:shadow-md hover:border-rose-400 active:scale-[0.99] transition-all cursor-pointer h-full"
+                        >
                             <div className="w-12 h-12 sm:w-14 sm:h-14 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100 shrink-0 flex items-center justify-center">
                                 <ClipboardX className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
@@ -989,6 +1102,9 @@ const Dashboard = () => {
                                     {activeCardModal === 'absent_today' && <ClipboardX className="w-6 h-6 text-rose-600" />}
                                     {activeCardModal === 'pending_leaves' && <FileClock className="w-6 h-6 text-amber-600" />}
                                     {activeCardModal === 'pending_ods' && <ShieldAlert className="w-6 h-6 text-indigo-600" />}
+                                    {activeCardModal === 'approved_requests' && <ClipboardCheck className="w-6 h-6 text-emerald-600" />}
+                                    {activeCardModal === 'rejected_requests' && <ClipboardX className="w-6 h-6 text-rose-600" />}
+                                    {activeCardModal === 'leave_od_report' && <FileText className="w-6 h-6 text-indigo-600" />}
                                 </div>
                                 <div>
                                     <h3 className="text-lg sm:text-xl font-black text-slate-800" data-testid="modal-title">
@@ -997,25 +1113,44 @@ const Dashboard = () => {
                                         {activeCardModal === 'absent_today' && "Today's Absent Staff"}
                                         {activeCardModal === 'pending_leaves' && 'Pending Staff Leave Applications'}
                                         {activeCardModal === 'pending_ods' && 'Pending Staff OD Requests'}
+                                        {activeCardModal === 'approved_requests' && 'Approved Staff Requests Report'}
+                                        {activeCardModal === 'rejected_requests' && 'Rejected Staff Requests Report'}
+                                        {activeCardModal === 'leave_od_report' && 'Staff Applications & Requests Report'}
                                     </h3>
                                     <p className="text-xs text-slate-500 mt-0.5">
                                         {activeCardModal === 'total_staff' && `Full roster of ${dbStaffCount} registered staff members`}
                                         {activeCardModal === 'present_today' && `${presentStaffPrincipal} staff members reported present for ${selectedDate}`}
                                         {activeCardModal === 'absent_today' && `${absentStaffPrincipal} staff members marked absent for ${selectedDate}`}
-                                        {activeCardModal === 'pending_leaves' && `${pendingLeavesPrincipal} staff leave submissions awaiting approval`}
-                                        {activeCardModal === 'pending_ods' && `${pendingODsPrincipal} staff official duty submissions awaiting authorization`}
+                                        {activeCardModal === 'pending_leaves' && `${pendingStaffLeaves.length} staff leave submissions awaiting review`}
+                                        {activeCardModal === 'pending_ods' && `${pendingStaffODs.length} staff official duty submissions awaiting authorization`}
+                                        {activeCardModal === 'approved_requests' && `${approvedRequestsAdmin} staff leave and official duty requests authorized`}
+                                        {activeCardModal === 'rejected_requests' && `${rejectedRequestsAdmin} staff leave and official duty requests rejected`}
+                                        {activeCardModal === 'leave_od_report' && `Consolidated ledger of ${consolidatedApplications.length} staff application records`}
                                     </p>
                                 </div>
                             </div>
-                            <button
-                                type="button"
-                                data-testid="modal-close-btn"
-                                onClick={() => setActiveCardModal(null)}
-                                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                                title="Close modal"
-                            >
-                                <X className="w-5 h-5" />
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    data-testid="modal-header-back-btn"
+                                    onClick={() => setActiveCardModal(null)}
+                                    className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition shadow-sm cursor-pointer"
+                                    title="Return to Dashboard"
+                                >
+                                    <ArrowLeft className="w-3.5 h-3.5" />
+                                    Dashboard
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid="modal-close-btn"
+                                    aria-label="Close"
+                                    onClick={() => setActiveCardModal(null)}
+                                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                    title="Close modal"
+                                >
+                                    <X className="w-5 h-5" />
+                                </button>
+                            </div>
                         </div>
 
                         {/* Modal Body */}
@@ -1061,12 +1196,11 @@ const Dashboard = () => {
                                                         </div>
                                                     </td>
                                                     <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
-                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
-                                                            staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                                                            staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                                                            staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-                                                            staff.status === 'od' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-700 border border-slate-200'
-                                                        }`}>
+                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                                                                staff.status === 'late' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                                                                    staff.status === 'leave' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
+                                                                        staff.status === 'od' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                            }`}>
                                                             {staff.status}
                                                         </span>
                                                     </td>
@@ -1098,30 +1232,38 @@ const Dashboard = () => {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {staffReport.filter(u => u.status === 'present' || u.status === 'late').map((staff, idx) => (
-                                                <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
-                                                        <div className="font-bold text-slate-900">{staff.name}</div>
-                                                        <div className="text-xs text-slate-400 font-normal">{staff.department || 'Academic'}</div>
-                                                    </td>
-                                                    <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
-                                                        <div className="flex items-center gap-1.5">
-                                                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                                            <span>{staff.phone || '—'}</span>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
-                                                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
-                                                            staff.status === 'present' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                                                        }`}>
-                                                            {staff.status}
-                                                        </span>
-                                                    </td>
-                                                    <td className="px-4 py-3.5 text-xs font-bold text-emerald-700 whitespace-nowrap align-middle">{staff.punch_in || '—'}</td>
-                                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">{staff.punch_out || '—'}</td>
-                                                </tr>
-                                            ))}
-                                            {staffReport.filter(u => u.status === 'present' || u.status === 'late').length === 0 && (
+                                            {presentStaffList.map((staff, idx) => {
+                                                const normalizedStatus = (staff.status || 'present').toLowerCase().trim();
+                                                const isLate = normalizedStatus === 'late';
+                                                const punchInDisplay = staff.punch_in && staff.punch_in !== '-' ? staff.punch_in : '—';
+                                                const punchOutDisplay = staff.punch_out && staff.punch_out !== '-' ? staff.punch_out : '—';
+                                                return (
+                                                    <tr key={staff.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                                                        <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                            <div className="font-bold text-slate-900">{staff.name}</div>
+                                                            <div className="text-xs text-slate-400 font-normal">{staff.department || 'Academic'}</div>
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap align-middle">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                                <span>{staff.phone || '—'}</span>
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                            <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase whitespace-nowrap ${
+                                                                isLate
+                                                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            }`}>
+                                                                {normalizedStatus}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-bold text-emerald-700 whitespace-nowrap align-middle">{punchInDisplay}</td>
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">{punchOutDisplay}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                            {presentStaffList.length === 0 && (
                                                 <tr>
                                                     <td colSpan="5" className="px-4 py-10 text-center text-slate-400 italic">No staff members marked present today.</td>
                                                 </tr>
@@ -1180,33 +1322,45 @@ const Dashboard = () => {
                                         <thead>
                                             <tr>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
-                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Type</th>
-                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Dates</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Leave Type</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Start Date</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">End Date</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Application Date</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {leaves.filter(l => l.user_id !== user?.id && (!l.role || l.role.toUpperCase() === 'STAFF') && (!l.status || l.status.toLowerCase() === 'pending')).map((leave) => {
+                                            {pendingStaffLeaves.map((leave) => {
                                                 const isActing = actionLoading[`leave-${leave.id}`];
+                                                const appliedDate = leave.created_at
+                                                    ? new Date(leave.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                                                    : (leave.start_date || '—');
                                                 return (
                                                     <tr key={leave.id} data-testid={`modal-staff-leave-row-${leave.id}`} className="hover:bg-slate-50/70 transition-colors">
                                                         <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
                                                             <div className="font-bold text-slate-900">{leave.name || 'Staff Member'}</div>
-                                                            <div className="text-xs text-slate-400 font-normal">{leave.department || 'Academic'}</div>
+                                                            <div className="text-xs text-slate-400 font-normal">
+                                                                {leave.employee_id ? leave.employee_id + ' • ' : ''}{leave.department || 'Academic'}
+                                                            </div>
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm font-medium text-slate-700 capitalize whitespace-nowrap align-middle">
-                                                            {leave.type}
-                                                        </td>
-                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">
-                                                            <span>{leave.start_date}</span>
-                                                            {leave.start_date !== leave.end_date && (
-                                                                <span> → {leave.end_date}</span>
-                                                            )}
+                                                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                                                {leave.type}
+                                                            </span>
                                                         </td>
                                                         <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={leave.reason}>
                                                             {leave.reason || '—'}
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">
+                                                            {leave.start_date}
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">
+                                                            {leave.end_date}
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-medium text-slate-500 whitespace-nowrap align-middle">
+                                                            {appliedDate}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
                                                             <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
@@ -1220,7 +1374,7 @@ const Dashboard = () => {
                                                                     data-testid={`modal-approve-leave-${leave.id}`}
                                                                     disabled={isActing}
                                                                     onClick={() => handleUpdateLeaveStatus(leave.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                                                     title="Approve Leave"
                                                                 >
                                                                     <CheckCircle className="w-3.5 h-3.5" />
@@ -1231,7 +1385,7 @@ const Dashboard = () => {
                                                                     data-testid={`modal-reject-leave-${leave.id}`}
                                                                     disabled={isActing}
                                                                     onClick={() => handleUpdateLeaveStatus(leave.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                                                     title="Reject Leave"
                                                                 >
                                                                     <XCircle className="w-3.5 h-3.5" />
@@ -1242,9 +1396,9 @@ const Dashboard = () => {
                                                     </tr>
                                                 );
                                             })}
-                                            {leaves.filter(l => l.user_id !== user?.id && (!l.role || l.role.toUpperCase() === 'STAFF') && (!l.status || l.status.toLowerCase() === 'pending')).length === 0 && (
+                                            {pendingStaffLeaves.length === 0 && (
                                                 <tr>
-                                                    <td colSpan="6" className="px-4 py-10 text-center text-slate-400 italic">No pending staff leave applications.</td>
+                                                    <td colSpan="8" className="px-4 py-10 text-center text-slate-400 italic">No pending staff leave applications.</td>
                                                 </tr>
                                             )}
                                         </tbody>
@@ -1259,26 +1413,44 @@ const Dashboard = () => {
                                         <thead>
                                             <tr>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
-                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Date</th>
-                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Place</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">OD Reason / Place</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Event Date</th>
+                                                <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Application Details</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
                                                 <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {ods.filter(o => o.user_id !== user?.id && (!o.role || o.role.toUpperCase() === 'STAFF') && (!o.status || o.status.toLowerCase() === 'pending')).map((od) => {
+                                            {pendingStaffODs.map((od) => {
                                                 const isActing = actionLoading[`od-${od.id}`];
+                                                const appliedDetails = od.uploaded_at
+                                                    ? new Date(od.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                                                    : (od.date || '—');
                                                 return (
                                                     <tr key={od.id} data-testid={`modal-staff-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
                                                         <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
                                                             <div className="font-bold text-slate-900">{od.name || 'Staff Member'}</div>
-                                                            <div className="text-xs text-slate-400 font-normal">{od.department || 'Academic'}</div>
+                                                            <div className="text-xs text-slate-400 font-normal">
+                                                                {od.employee_id ? od.employee_id + ' • ' : ''}{od.department || 'Academic'}
+                                                            </div>
                                                         </td>
-                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 whitespace-nowrap align-middle">{od.date}</td>
-                                                        <td className="px-4 py-3.5 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">{od.place}</td>
+                                                        <td className="px-4 py-3.5 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">
+                                                            <span className="font-semibold text-slate-800">{od.place || '—'}</span>
+                                                        </td>
                                                         <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={od.purpose}>
                                                             {od.purpose || '—'}
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">
+                                                            {od.date}
+                                                        </td>
+                                                        <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap align-middle">
+                                                            <div>Applied: {appliedDetails}</div>
+                                                            {od.document_name && (
+                                                                <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 font-semibold mt-0.5">
+                                                                    📎 {od.document_name}
+                                                                </span>
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
                                                             <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border bg-amber-50 text-amber-700 border-amber-200">
@@ -1292,7 +1464,7 @@ const Dashboard = () => {
                                                                     data-testid={`modal-approve-od-${od.id}`}
                                                                     disabled={isActing}
                                                                     onClick={() => handleUpdateODStatus(od.id, 'approved')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                                                     title="Approve OD"
                                                                 >
                                                                     <CheckCircle className="w-3.5 h-3.5" />
@@ -1303,7 +1475,7 @@ const Dashboard = () => {
                                                                     data-testid={`modal-reject-od-${od.id}`}
                                                                     disabled={isActing}
                                                                     onClick={() => handleUpdateODStatus(od.id, 'rejected')}
-                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+                                                                    className="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                                                     title="Reject OD"
                                                                 >
                                                                     <XCircle className="w-3.5 h-3.5" />
@@ -1314,25 +1486,187 @@ const Dashboard = () => {
                                                     </tr>
                                                 );
                                             })}
-                                            {ods.filter(o => o.user_id !== user?.id && (!o.role || o.role.toUpperCase() === 'STAFF') && (!o.status || o.status.toLowerCase() === 'pending')).length === 0 && (
+                                            {pendingStaffODs.length === 0 && (
                                                 <tr>
-                                                    <td colSpan="6" className="px-4 py-10 text-center text-slate-400 italic">No pending staff OD requests.</td>
+                                                    <td colSpan="7" className="px-4 py-10 text-center text-slate-400 italic">No pending staff OD requests.</td>
                                                 </tr>
                                             )}
                                         </tbody>
                                     </table>
                                 </div>
                             )}
+
+                            {/* 6. CONSOLIDATED APPLICATION REPORTS TABLE (Approved, Rejected, All Reports) */}
+                            {(activeCardModal === 'approved_requests' || activeCardModal === 'rejected_requests' || activeCardModal === 'leave_od_report') && (
+                                <div>
+                                    {/* Quick Filter Tabs */}
+                                    <div className="flex flex-wrap items-center gap-2 mb-5 pb-3 border-b border-slate-100">
+                                        <button
+                                            type="button"
+                                            data-testid="tab-all-applications"
+                                            onClick={() => setActiveReportTab('all')}
+                                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${activeReportTab === 'all'
+                                                    ? 'bg-blue-600 text-white shadow-sm'
+                                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                                }`}
+                                        >
+                                            All Applications ({consolidatedApplications.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="tab-approved-applications"
+                                            onClick={() => setActiveReportTab('approved')}
+                                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${activeReportTab === 'approved'
+                                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                                    : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                                }`}
+                                        >
+                                            <CheckCircle className="w-3.5 h-3.5" />
+                                            Approved ({approvedRequestsAdmin})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="tab-rejected-applications"
+                                            onClick={() => setActiveReportTab('rejected')}
+                                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${activeReportTab === 'rejected'
+                                                    ? 'bg-rose-600 text-white shadow-sm'
+                                                    : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
+                                                }`}
+                                        >
+                                            <XCircle className="w-3.5 h-3.5" />
+                                            Rejected ({rejectedRequestsAdmin})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="tab-pending-leaves"
+                                            onClick={() => setActiveReportTab('pending_leaves')}
+                                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${activeReportTab === 'pending_leaves'
+                                                    ? 'bg-amber-600 text-white shadow-sm'
+                                                    : 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
+                                                }`}
+                                        >
+                                            <FileClock className="w-3.5 h-3.5" />
+                                            Pending Leaves ({pendingStaffLeaves.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="tab-pending-ods"
+                                            onClick={() => setActiveReportTab('pending_ods')}
+                                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${activeReportTab === 'pending_ods'
+                                                    ? 'bg-indigo-600 text-white shadow-sm'
+                                                    : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                                                }`}
+                                        >
+                                            <ShieldAlert className="w-3.5 h-3.5" />
+                                            Pending ODs ({pendingStaffODs.length})
+                                        </button>
+                                    </div>
+
+                                    {/* Consolidated Report Table */}
+                                    <div className="overflow-x-auto custom-scrollbar">
+                                        <table className="min-w-full leading-normal border-collapse" data-testid="modal-application-reports-table">
+                                            <thead>
+                                                <tr>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-xl whitespace-nowrap">Staff Member</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Category</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Type / Details</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Dates / Schedule</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason / Purpose</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Application Date</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Reviewer Notes</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {consolidatedApplications
+                                                    .filter(app => {
+                                                        if (activeReportTab === 'approved') return app.status === 'approved';
+                                                        if (activeReportTab === 'rejected') return app.status === 'rejected';
+                                                        if (activeReportTab === 'pending_leaves') return app.category === 'leave' && app.status === 'pending';
+                                                        if (activeReportTab === 'pending_ods') return app.category === 'od' && app.status === 'pending';
+                                                        return true; // 'all'
+                                                    })
+                                                    .map((item) => (
+                                                        <tr key={item.id} data-testid={`report-row-${item.id}`} className="hover:bg-slate-50/70 transition-colors">
+                                                            <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
+                                                                <div className="font-bold text-slate-900">{item.name}</div>
+                                                                <div className="text-xs text-slate-400 font-normal">
+                                                                    {item.employee_id ? item.employee_id + ' • ' : ''}{item.department}
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-xs font-bold whitespace-nowrap align-middle">
+                                                                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${item.category === 'leave'
+                                                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                                        : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                                                    }`}>
+                                                                    {item.category === 'leave' ? 'Leave' : 'Official Duty'}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-sm font-medium text-slate-700 whitespace-nowrap align-middle">
+                                                                {item.typeDetail}
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap align-middle">
+                                                                {item.dates}
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={item.description}>
+                                                                {item.description}
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-xs font-medium text-slate-500 whitespace-nowrap align-middle">
+                                                                {item.applicationDate}
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
+                                                                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${item.status === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                                                        item.status === 'rejected' ? 'bg-rose-50 text-rose-700 border-rose-200' :
+                                                                            'bg-amber-50 text-amber-700 border-amber-200'
+                                                                    }`}>
+                                                                    {item.status}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap align-middle">
+                                                                {item.reviewerName || item.decisionReason ? (
+                                                                    <div>
+                                                                        <div className="font-semibold text-slate-700">{item.reviewerName ? `By ${item.reviewerName}` : 'Authorized'}</div>
+                                                                        {item.decisionReason && <div className="text-slate-400 italic text-[11px] truncate max-w-xs">{item.decisionReason}</div>}
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className="text-slate-400">—</span>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                {consolidatedApplications.filter(app => {
+                                                    if (activeReportTab === 'approved') return app.status === 'approved';
+                                                    if (activeReportTab === 'rejected') return app.status === 'rejected';
+                                                    if (activeReportTab === 'pending_leaves') return app.category === 'leave' && app.status === 'pending';
+                                                    if (activeReportTab === 'pending_ods') return app.category === 'od' && app.status === 'pending';
+                                                    return true;
+                                                }).length === 0 && (
+                                                        <tr>
+                                                            <td colSpan="8" className="px-4 py-10 text-center text-slate-400 italic">No applications found in this report category.</td>
+                                                        </tr>
+                                                    )}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         {/* Modal Footer */}
-                        <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end">
+                        <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                            <div className="text-xs text-slate-500 font-medium hidden sm:block">
+                                Press <kbd className="px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 bg-white border border-slate-300 rounded shadow-sm">ESC</kbd> or click outside to dismiss
+                            </div>
                             <button
                                 type="button"
+                                data-testid="modal-return-dashboard-btn"
+                                aria-label="Close"
+                                title="Close"
                                 onClick={() => setActiveCardModal(null)}
-                                className="px-4 py-2 text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition shadow-sm"
+                                className="px-4 py-2 text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer ml-auto"
                             >
-                                Close
+                                <ArrowLeft className="w-3.5 h-3.5" />
+                                Back to Dashboard
                             </button>
                         </div>
                     </div>

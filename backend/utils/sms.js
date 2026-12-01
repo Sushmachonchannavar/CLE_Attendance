@@ -71,6 +71,9 @@ const isGatewayConfigured = (apiKey) => {
     );
 };
 
+const CANONICAL_DLT_TE_ID = '1507166573508565333';
+const DEFAULT_SMS_SENDER = 'TGSSVM';
+
 /**
  * Normalizes and validates the SMS Gateway URL, handling quotes, missing protocol, whitespace,
  * and placeholder values like "SMS_BASE_URL".
@@ -158,16 +161,12 @@ const sendVerification = async (phone) => {
     const rawDlt = process.env.DLT_TE_ID;
     const dltTeId = (rawDlt && rawDlt.trim().toLowerCase() !== 'dlt_te_id' && /^\d+$/.test(rawDlt.trim()))
         ? rawDlt.trim().replace(/^["']|["']$/g, '')
-        : '';
-    if (!dltTeId) {
-        console.error(`[SMS ERROR] DLT_TE_ID environment variable is missing.`);
-        return { success: false, error: 'SMS service unavailable: DLT_TE_ID environment variable is missing.' };
-    }
+        : CANONICAL_DLT_TE_ID;
 
     const rawSender = process.env.SMS_SENDER;
     const senderId = (rawSender && rawSender.trim().toLowerCase() !== 'sms_sender' && !rawSender.includes('_HERE'))
         ? rawSender.trim().replace(/^["']|["']$/g, '')
-        : 'TGSSVM';
+        : DEFAULT_SMS_SENDER;
 
     const otp = generateOTP();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString(); // 5 mins
@@ -371,16 +370,12 @@ const sendAttendanceOTP = async (phone, otp) => {
     const rawDlt = process.env.DLT_TE_ID;
     const templateId = (rawDlt && rawDlt.trim().toLowerCase() !== 'dlt_te_id' && /^\d+$/.test(rawDlt.trim()))
         ? rawDlt.trim().replace(/^["']|["']$/g, '')
-        : '';
-    if (!templateId) {
-        console.error(`[SMS ERROR] DLT_TE_ID environment variable is missing.`);
-        return { success: false, error: 'SMS service unavailable: DLT_TE_ID environment variable is missing.' };
-    }
+        : CANONICAL_DLT_TE_ID;
 
     const rawSender = process.env.SMS_SENDER;
     const senderId = (rawSender && rawSender.trim().toLowerCase() !== 'sms_sender' && !rawSender.includes('_HERE'))
         ? rawSender.trim().replace(/^["']|["']$/g, '')
-        : 'TGSSVM';
+        : DEFAULT_SMS_SENDER;
 
     const message = `जरूरी सूचना  Dear Staff your OTP for attendance punch-in is ${otp} This code is valid for 5 minutes Please do not share it C.L.E Society's Sr Sec School`;
 

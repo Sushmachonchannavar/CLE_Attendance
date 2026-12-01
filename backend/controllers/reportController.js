@@ -107,8 +107,8 @@ exports.getDailyReport = (req, res) => {
         `).all();
 
         const report = users.map(user => {
-            // Check attendance for this specific date
-            const attendance = db.prepare('SELECT * FROM attendance WHERE user_id = ? AND date = ?').get(user.id, queryDate);
+            // Check latest attendance record for this specific date
+            const attendance = db.prepare('SELECT * FROM attendance WHERE user_id = ? AND date = ? ORDER BY id DESC LIMIT 1').get(user.id, queryDate);
 
             // Check approved leave covering this date
             const leave = db.prepare('SELECT * FROM leaves WHERE user_id = ? AND ? BETWEEN start_date AND end_date AND status = ?')

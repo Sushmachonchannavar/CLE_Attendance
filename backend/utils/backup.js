@@ -12,15 +12,45 @@
 const fs = require('fs');
 const path = require('path');
 
-const BACKUP_DIR = path.resolve(__dirname, '../backups');
-const PERSISTENT_SNAPSHOT_FILE = path.resolve(__dirname, '../data/production_snapshot.sqlite');
+const DEFAULT_BACKUP_DIR = path.resolve(__dirname, '../backups');
+const DEFAULT_SNAPSHOT_FILE = path.resolve(__dirname, '../data/production_snapshot.sqlite');
 const MAX_BACKUPS_TO_KEEP = 14;
 
-function ensureBackupDirectories() {
-    if (!fs.existsSync(BACKUP_DIR)) {
-        fs.mkdirSync(BACKUP_DIR, { recursive: true });
+/**
+ * Resolves the backup directory, colocating with target database if on persistent storage
+ */
+function getBackupDir(targetDbPath) {
+    if (process.env.BACKUP_DIR && typeof process.env.BACKUP_DIR === 'string' && process.env.BACKUP_DIR.trim() !== '') {
+        return path.resolve(process.env.BACKUP_DIR.trim());
     }
-    const dataDir = path.dirname(PERSISTENT_SNAPSHOT_FILE);
+    const dbPath = targetDbPath || process.env.DATABASE_PATH || process.env.DB_FILE;
+    if (dbPath && typeof dbPath === 'string' && path.isAbsolute(dbPath)) {
+        return path.join(path.dirname(dbPath), 'backups');
+    }
+    return DEFAULT_BACKUP_DIR;
+}
+
+/**
+ * Resolves the persistent snapshot file path
+ */
+function getPersistentSnapshotFile(targetDbPath) {
+    if (process.env.PERSISTENT_SNAPSHOT_FILE && typeof process.env.PERSISTENT_SNAPSHOT_FILE === 'string' && process.env.PERSISTENT_SNAPSHOT_FILE.trim() !== '') {
+        return path.resolve(process.env.PERSISTENT_SNAPSHOT_FILE.trim());
+    }
+    const dbPath = targetDbPath || process.env.DATABASE_PATH || process.env.DB_FILE;
+    if (dbPath && typeof dbPath === 'string' && path.isAbsolute(dbPath)) {
+        return path.join(path.dirname(dbPath), 'data', 'production_snapshot.sqlite');
+    }
+    return DEFAULT_SNAPSHOT_FILE;
+}
+
+function ensureBackupDirectories(targetDbPath) {
+    const backupDir = getBackupDir(targetDbPath);
+    if (!fs.existsSync(backupDir)) {
+        fs.mkdirSync(backupDir, { recursive: true });
+    }
+    const snapshotFile = getPersistentSnapshotFile(targetDbPath);
+    const dataDir = path.dirname(snapshotFile);
     if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
     }
@@ -50,14 +80,18 @@ async function createDatabaseBackup(db, label = 'auto') {
         return null;
     }
 
-    ensureBackupDirectories();
+    const dbPath = db.name;
+    const backupDir = getBackupDir(dbPath);
+    const snapshotFile = getPersistentSnapshotFile(dbPath);
+
+    ensureBackupDirectories(dbPath);
 
     // 1. Flush WAL first so all recent transactions are fully integrated
     checkpointDatabase(db);
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupFileName = `backup_${label}_${timestamp}.sqlite`;
-    const targetPath = path.join(BACKUP_DIR, backupFileName);
+    const targetPath = path.join(backupDir, backupFileName);
 
     try {
         // Use better-sqlite3 native online backup API
@@ -65,7 +99,7 @@ async function createDatabaseBackup(db, label = 'auto') {
 
         // Also update the canonical recovery snapshot
         try {
-            fs.copyFileSync(targetPath, PERSISTENT_SNAPSHOT_FILE);
+            fs.copyFileSync(targetPath, snapshotFile);
         } catch (copyErr) {
             console.warn('[BACKUP] Could not update persistent recovery snapshot:', copyErr.message);
         }
@@ -73,7 +107,7 @@ async function createDatabaseBackup(db, label = 'auto') {
         console.log(`[BACKUP SUCCESS] Created database backup: ${backupFileName} (${(fs.statSync(targetPath).size / 1024).toFixed(1)} KB)`);
 
         // Rotate old backups
-        rotateOldBackups();
+        rotateOldBackups(backupDir);
 
         return {
             filename: backupFileName,
@@ -93,15 +127,17 @@ async function createDatabaseBackup(db, label = 'auto') {
 /**
  * Rotate old backup files, preserving up to MAX_BACKUPS_TO_KEEP
  */
-function rotateOldBackups() {
+function rotateOldBackups(targetBackupDir) {
     try {
-        ensureBackupDirectories();
-        const files = fs.readdirSync(BACKUP_DIR)
+        const backupDir = targetBackupDir || getBackupDir();
+        if (!fs.existsSync(backupDir)) return;
+
+        const files = fs.readdirSync(backupDir)
             .filter(f => f.startsWith('backup_') && f.endsWith('.sqlite'))
             .map(f => ({
                 name: f,
-                fullPath: path.join(BACKUP_DIR, f),
-                mtime: fs.statSync(path.join(BACKUP_DIR, f)).mtimeMs
+                fullPath: path.join(backupDir, f),
+                mtime: fs.statSync(path.join(backupDir, f)).mtimeMs
             }))
             .sort((a, b) => b.mtime - a.mtime);
 
@@ -124,7 +160,7 @@ function rotateOldBackups() {
  */
 function restoreLatestBackupIfExists(targetDbPath) {
     try {
-        ensureBackupDirectories();
+        ensureBackupDirectories(targetDbPath);
         const targetExists = fs.existsSync(targetDbPath) && fs.statSync(targetDbPath).size > 0;
         if (targetExists) {
             return false; // Target database already exists and has data; do not overwrite
@@ -132,19 +168,42 @@ function restoreLatestBackupIfExists(targetDbPath) {
 
         console.log(`[DISASTER RECOVERY] Target database missing or empty at: ${targetDbPath}`);
 
+        const colocatedSnapshot = getPersistentSnapshotFile(targetDbPath);
+        const colocatedBackupDir = getBackupDir(targetDbPath);
+
         let sourceSnapshot = null;
-        if (fs.existsSync(PERSISTENT_SNAPSHOT_FILE) && fs.statSync(PERSISTENT_SNAPSHOT_FILE).size > 0) {
-            sourceSnapshot = PERSISTENT_SNAPSHOT_FILE;
-        } else {
-            // Find most recent file in backups
-            const backups = fs.readdirSync(BACKUP_DIR)
+
+        // 1. Check colocated persistent snapshot file
+        if (fs.existsSync(colocatedSnapshot) && fs.statSync(colocatedSnapshot).size > 0) {
+            sourceSnapshot = colocatedSnapshot;
+        } 
+        // 2. Check local repo default snapshot file
+        else if (fs.existsSync(DEFAULT_SNAPSHOT_FILE) && fs.statSync(DEFAULT_SNAPSHOT_FILE).size > 0) {
+            sourceSnapshot = DEFAULT_SNAPSHOT_FILE;
+        } 
+        // 3. Search in colocated backup directory
+        else if (fs.existsSync(colocatedBackupDir)) {
+            const backups = fs.readdirSync(colocatedBackupDir)
                 .filter(f => f.endsWith('.sqlite'))
-                .map(f => path.join(BACKUP_DIR, f))
+                .map(f => path.join(colocatedBackupDir, f))
                 .filter(p => fs.statSync(p).size > 0)
                 .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
 
             if (backups.length > 0) {
                 sourceSnapshot = backups[0];
+            }
+        }
+
+        // 4. Fallback search in default backup directory
+        if (!sourceSnapshot && fs.existsSync(DEFAULT_BACKUP_DIR)) {
+            const defaultBackups = fs.readdirSync(DEFAULT_BACKUP_DIR)
+                .filter(f => f.endsWith('.sqlite'))
+                .map(f => path.join(DEFAULT_BACKUP_DIR, f))
+                .filter(p => fs.statSync(p).size > 0)
+                .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+
+            if (defaultBackups.length > 0) {
+                sourceSnapshot = defaultBackups[0];
             }
         }
 
@@ -171,6 +230,8 @@ module.exports = {
     createDatabaseBackup,
     rotateOldBackups,
     restoreLatestBackupIfExists,
-    BACKUP_DIR,
-    PERSISTENT_SNAPSHOT_FILE
+    getBackupDir,
+    getPersistentSnapshotFile,
+    BACKUP_DIR: DEFAULT_BACKUP_DIR,
+    PERSISTENT_SNAPSHOT_FILE: DEFAULT_SNAPSHOT_FILE
 };

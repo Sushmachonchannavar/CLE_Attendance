@@ -189,10 +189,14 @@ app.get('/api/health', (req, res) => {
 // Used to verify Render/Koyeb deployment state after a redeploy or database reset
 app.get('/api/health/detailed', (req, res) => {
     try {
+        const fs = require('fs');
         db.prepare('SELECT 1').get();
         const userCount = db.prepare("SELECT COUNT(*) AS count FROM users").get();
         const activeUserCount = db.prepare("SELECT COUNT(*) AS count FROM users WHERE status = 'active'").get();
+        const staffCount = db.prepare("SELECT COUNT(*) AS count FROM users WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')").get();
         const dbPath = process.env.DATABASE_PATH || process.env.DB_FILE || '(local default)';
+        const dbExistsOnDisk = fs.existsSync(dbPath);
+        const dbFileSize = dbExistsOnDisk ? fs.statSync(dbPath).size : 0;
         const frontendUrl = process.env.FRONTEND_URL || '(not set)';
         const { CAMPUS_LAT, CAMPUS_LNG, GEOFENCE_RADIUS_METERS, CAMPUS_GEOFENCE } = require('./controllers/attendanceController');
         res.status(200).json({
@@ -202,7 +206,10 @@ app.get('/api/health/detailed', (req, res) => {
             timestamp: new Date().toISOString(),
             totalUsers: userCount ? userCount.count : 0,
             activeUsers: activeUserCount ? activeUserCount.count : 0,
+            totalStaff: staffCount ? staffCount.count : 0,
             dbPath,
+            dbExistsOnDisk,
+            dbFileSize,
             configuredFrontendUrl: frontendUrl,
             campusCoordinates: { lat: CAMPUS_LAT, lng: CAMPUS_LNG },
             geofenceRadiusMeters: GEOFENCE_RADIUS_METERS,

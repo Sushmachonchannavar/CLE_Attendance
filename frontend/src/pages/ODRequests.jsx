@@ -31,14 +31,18 @@ const ODRequests = () => {
     }, [fetchOds]);
 
     const updateOdStatus = async (id, status) => {
+        // Optimistically update status immediately
+        setOds(prev => prev.map(o => (o.id === id || String(o.id) === String(id)) ? { ...o, status } : o));
         try {
             await api.put(`/requests/od/${id}`, { status });
-            alert('OD status updated successfully!');
-            fetchOds();
+            // Background sync
+            const res = await api.get(`/requests/od/all?role=${activeRoleFilter}`);
+            setOds(res.data || []);
         } catch (err) {
             const errorMessage = err.response?.data?.error || err.message || 'Failed to update OD status';
             alert(`Error: ${errorMessage}`);
             console.error('OD update error:', err);
+            fetchOds();
         }
     };
 

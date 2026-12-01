@@ -139,28 +139,9 @@ async function runGeofenceTests() {
         }
     }
 
-    // 5. Punch-Out Testing (Outside road -> blocked; Inside polygon -> allowed)
+    // 5. Punch-Out Testing (Inside polygon -> allowed; Campus boundary exit -> automatic punch-out)
     console.log('\n--- 5. API Punch-Out Geofence Enforcement ---');
-    // Attempt punch out on road beyond 300m -> blocked
-    {
-        const req = {
-            body: { lat: 16.429175, lng: 74.589250 }, // 350m away (beyond 300m perimeter)
-            user: testUser
-        };
-        const res = createMockRes();
-        await attendanceController.punch(req, res);
-
-        const data = res.getData();
-        if (res.getStatus() === 400 && data && data.error && data.error.includes('outside the campus geofence')) {
-            console.log(`  [PASS] Punch-out beyond 300m strictly blocked -> HTTP 400: ${data.error}`);
-            passed++;
-        } else {
-            console.error(`  [FAIL] Punch-out on road should be blocked. Got:`, res.getStatus(), data);
-            failed++;
-        }
-    }
-
-    // Punch out inside campus -> succeeds
+    // 5a. Punch out inside campus -> succeeds
     {
         const req = {
             body: { lat: 16.425780, lng: 74.589700 }, // Inside campus
@@ -170,11 +151,49 @@ async function runGeofenceTests() {
         await attendanceController.punch(req, res);
 
         const data = res.getData();
-        if (res.getStatus() === 200 && data && data.message && data.message.includes('Punched Out successfully')) {
+        if (res.getStatus() === 200 && data && data.message && (data.message.includes('Punched Out successfully') || data.message.includes('Punch-Out recorded'))) {
             console.log(`  [PASS] Punch-out inside campus succeeded -> HTTP 200: ${data.message}`);
             passed++;
         } else {
             console.error(`  [FAIL] Punch-out inside campus should succeed. Got:`, res.getStatus(), data);
+            failed++;
+        }
+    }
+
+    // 5b. Return to campus inside geofence -> Resumed Duty punch-in allowed
+    {
+        const req = {
+            body: { lat: 16.426026, lng: 74.589250 }, // Inside campus centroid
+            user: testUser
+        };
+        const res = createMockRes();
+        await attendanceController.punch(req, res);
+
+        const data = res.getData();
+        if (res.getStatus() === 200 && data && data.isResumed && data.message.includes('Resumed Duty')) {
+            console.log(`  [PASS] Returning inside campus geofence resumes duty -> HTTP 200: ${data.message}`);
+            passed++;
+        } else {
+            console.error(`  [FAIL] Returning inside campus should resume duty. Got:`, res.getStatus(), data);
+            failed++;
+        }
+    }
+
+    // 5c. Campus boundary exit beyond 300m -> Automatic Punch-Out recorded
+    {
+        const req = {
+            body: { lat: 16.429175, lng: 74.589250 }, // 350m away (beyond 300m perimeter)
+            user: testUser
+        };
+        const res = createMockRes();
+        await attendanceController.punch(req, res);
+
+        const data = res.getData();
+        if (res.getStatus() === 200 && data && data.message && data.message.includes('Automatic Punch-Out recorded on campus exit')) {
+            console.log(`  [PASS] Exiting campus boundary records Automatic Punch-Out -> HTTP 200: ${data.message}`);
+            passed++;
+        } else {
+            console.error(`  [FAIL] Exiting campus boundary should record automatic punch-out. Got:`, res.getStatus(), data);
             failed++;
         }
     }

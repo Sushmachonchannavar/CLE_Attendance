@@ -2,6 +2,7 @@ services:
   - type: web
     name: staff-attendance-api
     runtime: node
+    plan: starter
     rootDir: backend
     buildCommand: npm ci
     startCommand: npm start
