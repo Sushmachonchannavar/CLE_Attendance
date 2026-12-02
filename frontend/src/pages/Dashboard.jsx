@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Layout from '../components/Layout';
 import AttendancePanel from '../components/AttendancePanel';
+import ODAttachmentModal, { ODAttachmentActions, useODAttachmentViewer } from '../components/ODAttachmentModal';
 import api from '../utils/api';
 import { getTodayDate } from '../utils/date';
 import {
@@ -70,6 +71,7 @@ const Dashboard = () => {
     });
     const [actionLoading, setActionLoading] = useState({});
     const [activeCardModal, setActiveCardModal] = useState(null);
+    const { previewDoc, openAttachment, closeAttachment, downloadAttachment } = useODAttachmentViewer();
     const [activeStaffFilter, setActiveStaffFilter] = useState('all');
     const [activeReportTab, setActiveReportTab] = useState('all');
 
@@ -137,11 +139,11 @@ const Dashboard = () => {
 
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if (e.key === 'Escape') setActiveCardModal(null);
+            if (e.key === 'Escape' && !previewDoc) setActiveCardModal(null);
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
+    }, [previewDoc]);
 
     const handleUpdateLeaveStatus = async (id, newStatus) => {
         if (actionLoading[`leave-${id}`]) return;
@@ -322,6 +324,7 @@ const Dashboard = () => {
             endDate: o.date,
             applicationDate: o.uploaded_at ? new Date(o.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : (o.date || '—'),
             documentName: o.document_name || null,
+            hasAttachment: Boolean(o.has_attachment || o.document_path || o.document_name),
             status: (o.status || 'pending').toLowerCase(),
             reviewerName: o.reviewer_name || null,
             decisionTime: o.decision_time || null,
@@ -415,36 +418,48 @@ const Dashboard = () => {
                     </p>
                 </div>
 
-                {/* Date-Wise Attendance Selector for Principal */}
-                {(user?.role?.toLowerCase() === 'hoi' || user?.role?.toLowerCase() === 'principal') && (
-                    <div className="flex items-center gap-2 self-start sm:self-auto bg-white p-2 rounded-2xl shadow-sm border border-slate-200/80 flex-wrap">
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold">
-                            <Calendar className="w-4 h-4 text-blue-600" />
-                            <span className="hidden sm:inline">Attendance Date:</span>
-                        </div>
-                        <input
-                            type="date"
-                            data-testid="principal-attendance-date-picker"
-                            aria-label="Attendance Date"
-                            value={selectedDate}
-                            onChange={(e) => {
-                                if (e.target.value) {
-                                    setSelectedDate(e.target.value);
-                                }
-                            }}
-                            max={todayDate}
-                            className="px-3 py-1.5 text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl outline-none focus:border-blue-500 cursor-pointer transition"
-                        />
-                        {!isSelectedDateToday && (
-                            <button
-                                type="button"
-                                data-testid="principal-date-today-btn"
-                                onClick={() => setSelectedDate(todayDate)}
-                                className="px-3 py-1.5 text-xs font-bold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-xl transition cursor-pointer"
-                                title="Reset to today's date"
-                            >
-                                Today
-                            </button>
+                {/* Date-Wise Attendance Selector & Monthly Leave/OD Register Link */}
+                {(isPrincipal || isAdmin) && (
+                    <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                        <Link
+                            to="/reports?tab=leave-od"
+                            data-testid="dashboard-monthly-leave-od-link"
+                            className="px-3.5 py-2 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200/80 hover:border-blue-300 rounded-2xl shadow-sm text-xs font-bold flex items-center gap-2 transition"
+                        >
+                            <FileText className="w-4 h-4 text-blue-600" />
+                            <span>Monthly Leave &amp; OD Report</span>
+                        </Link>
+                        {isPrincipal && (
+                            <div className="flex items-center gap-2 bg-white p-2 rounded-2xl shadow-sm border border-slate-200/80 flex-wrap">
+                                <div className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold">
+                                    <Calendar className="w-4 h-4 text-blue-600" />
+                                    <span className="hidden sm:inline">Attendance Date:</span>
+                                </div>
+                                <input
+                                    type="date"
+                                    data-testid="principal-attendance-date-picker"
+                                    aria-label="Attendance Date"
+                                    value={selectedDate}
+                                    onChange={(e) => {
+                                        if (e.target.value) {
+                                            setSelectedDate(e.target.value);
+                                        }
+                                    }}
+                                    max={todayDate}
+                                    className="px-3 py-1.5 text-xs font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl outline-none focus:border-blue-500 cursor-pointer transition"
+                                />
+                                {!isSelectedDateToday && (
+                                    <button
+                                        type="button"
+                                        data-testid="principal-date-today-btn"
+                                        onClick={() => setSelectedDate(todayDate)}
+                                        className="px-3 py-1.5 text-xs font-bold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-xl transition cursor-pointer"
+                                        title="Reset to today's date"
+                                    >
+                                        Today
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </div>
                 )}
@@ -803,6 +818,7 @@ const Dashboard = () => {
                                             <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Date</th>
                                             <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Place</th>
                                             <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
+                                            <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Attachment</th>
                                             <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
                                             <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Decision</th>
                                         </tr>
@@ -811,6 +827,7 @@ const Dashboard = () => {
                                         {pendingStaffODs.map((od) => {
                                             const badge = getStatusBadge(od.status);
                                             const isActing = actionLoading[`od-${od.id}`];
+                                            const hasAttachment = Boolean(od.has_attachment || od.document_path || od.document_name);
                                             return (
                                                 <tr key={od.id} data-testid={`staff-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
                                                     <td className="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap align-middle">
@@ -825,6 +842,16 @@ const Dashboard = () => {
                                                     </td>
                                                     <td className="px-4 py-3.5 text-xs text-slate-600 max-w-xs truncate align-middle" title={od.purpose}>
                                                         {od.purpose || '—'}
+                                                    </td>
+                                                    <td className="px-4 py-3.5 text-xs whitespace-nowrap align-middle">
+                                                        <ODAttachmentActions
+                                                            odId={od.id}
+                                                            documentName={od.document_name}
+                                                            hasAttachment={hasAttachment}
+                                                            onView={openAttachment}
+                                                            onDownload={downloadAttachment}
+                                                            testIdPrefix="principal-od"
+                                                        />
                                                     </td>
                                                     <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
                                                         <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${badge.className}`}>
@@ -1472,10 +1499,17 @@ const Dashboard = () => {
                                                         </td>
                                                         <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap align-middle">
                                                             <div>Applied: {appliedDetails}</div>
-                                                            {od.document_name && (
-                                                                <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 font-semibold mt-0.5">
-                                                                    📎 {od.document_name}
-                                                                </span>
+                                                            {(od.has_attachment || od.document_path || od.document_name) && (
+                                                                <div className="mt-1">
+                                                                    <ODAttachmentActions
+                                                                        odId={od.id}
+                                                                        documentName={od.document_name}
+                                                                        hasAttachment={true}
+                                                                        onView={openAttachment}
+                                                                        onDownload={downloadAttachment}
+                                                                        testIdPrefix="modal-pending-od"
+                                                                    />
+                                                                </div>
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
@@ -1601,6 +1635,7 @@ const Dashboard = () => {
                                                     <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Dates / Schedule</th>
                                                     <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Reason / Purpose</th>
                                                     <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Application Date</th>
+                                                    <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Attachment</th>
                                                     <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 whitespace-nowrap">Status</th>
                                                     <th className="px-4 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-r-xl whitespace-nowrap">Reviewer Notes</th>
                                                 </tr>
@@ -1642,6 +1677,20 @@ const Dashboard = () => {
                                                             <td className="px-4 py-3.5 text-xs font-medium text-slate-500 whitespace-nowrap align-middle">
                                                                 {item.applicationDate}
                                                             </td>
+                                                            <td className="px-4 py-3.5 text-xs whitespace-nowrap align-middle">
+                                                                {item.category === 'od' ? (
+                                                                    <ODAttachmentActions
+                                                                        odId={item.rawId}
+                                                                        documentName={item.documentName}
+                                                                        hasAttachment={item.hasAttachment}
+                                                                        onView={openAttachment}
+                                                                        onDownload={downloadAttachment}
+                                                                        testIdPrefix="report"
+                                                                    />
+                                                                ) : (
+                                                                    <span className="text-xs text-slate-400">—</span>
+                                                                )}
+                                                            </td>
                                                             <td className="px-4 py-3.5 text-sm whitespace-nowrap align-middle">
                                                                 <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase border ${item.status === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
                                                                         item.status === 'rejected' ? 'bg-rose-50 text-rose-700 border-rose-200' :
@@ -1670,7 +1719,7 @@ const Dashboard = () => {
                                                     return true;
                                                 }).length === 0 && (
                                                         <tr>
-                                                            <td colSpan="8" className="px-4 py-10 text-center text-slate-400 italic">No applications found in this report category.</td>
+                                                            <td colSpan="9" className="px-4 py-10 text-center text-slate-400 italic">No applications found in this report category.</td>
                                                         </tr>
                                                     )}
                                             </tbody>
@@ -1700,6 +1749,11 @@ const Dashboard = () => {
                     </div>
                 </div>
             )}
+            <ODAttachmentModal
+                previewDoc={previewDoc}
+                onClose={closeAttachment}
+                onDownload={downloadAttachment}
+            />
         </Layout>
     );
 };

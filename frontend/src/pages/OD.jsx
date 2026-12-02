@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/Layout';
+import ODAttachmentModal, { ODAttachmentActions, useODAttachmentViewer } from '../components/ODAttachmentModal';
 import api from '../utils/api';
 import { getTodayDate } from '../utils/date';
-import { Plus, X, Trash2, UploadCloud, FileText, Eye, Download, Calendar, MapPin, Clock } from 'lucide-react';
+import { Plus, X, Trash2, UploadCloud, FileText, Eye, Calendar, MapPin } from 'lucide-react';
 
 const OD = () => {
     const [todayDate, setTodayDate] = useState(() => getTodayDate());
@@ -24,6 +25,7 @@ const OD = () => {
     // Details modal states
     const [selectedOd, setSelectedOd] = useState(null);
     const [showDetailsModal, setShowDetailsModal] = useState(false);
+    const { previewDoc, openAttachment, closeAttachment, downloadAttachment } = useODAttachmentViewer();
 
     const fetchOds = useCallback(() => {
         setLoading(true);
@@ -51,10 +53,15 @@ const OD = () => {
     const handleFileChange = (file) => {
         if (!file) return;
 
-        // Size validation: 100 MB
-        const maxSize = 100 * 1024 * 1024;
+        if (file.size === 0) {
+            alert('Selected file is empty. Please choose a valid JPG, JPEG, PNG, or PDF file.');
+            return;
+        }
+
+        // Size validation: 10 MB
+        const maxSize = 10 * 1024 * 1024;
         if (file.size > maxSize) {
-            alert("File size exceeds 100 MB limit.");
+            alert('File size exceeds 10 MB limit.');
             return;
         }
 
@@ -63,9 +70,10 @@ const OD = () => {
         const allowedExts = ['pdf', 'jpg', 'jpeg', 'png'];
         const fileExt = file.name.split('.').pop().toLowerCase();
 
-        const isTypeValid = allowedTypes.includes(file.type) || allowedExts.includes(fileExt);
-        if (!isTypeValid) {
-            alert("Invalid file format. Only PDF, JPG, JPEG, and PNG files are allowed.");
+        const isMimeOk = !file.type || allowedTypes.includes(file.type.toLowerCase());
+        const isExtOk = allowedExts.includes(fileExt);
+        if (!isMimeOk || !isExtOk) {
+            alert('Invalid file format. Only PDF, JPG, JPEG, and PNG files are allowed.');
             return;
         }
 
@@ -148,48 +156,6 @@ const OD = () => {
         }
     };
 
-    const handleViewDocument = async (id) => {
-        // Pre-open window synchronously to prevent browser popup blockers
-        const newWindow = window.open('about:blank', '_blank');
-        if (newWindow) {
-            newWindow.document.write('<p style="font-family:sans-serif;padding:30px;color:#555;text-align:center;font-size:14px;">Loading document preview...</p>');
-        }
-        try {
-            const res = await api.get(`/requests/od/view/${id}`, { responseType: 'blob' });
-            const contentType = res.headers['content-type'] || 'application/pdf';
-            const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: contentType }));
-            if (newWindow && !newWindow.closed) {
-                newWindow.location.href = blobUrl;
-            } else {
-                window.open(blobUrl, '_blank', 'noopener,noreferrer');
-            }
-        } catch (err) {
-            if (newWindow && !newWindow.closed) {
-                newWindow.close();
-            }
-            console.error('Failed to view document:', err);
-            const msg = err.response?.data?.error || 'Failed to view document.';
-            alert(`Error: ${msg}`);
-        }
-    };
-
-    const handleDownloadDocument = async (id, documentName) => {
-        try {
-            const res = await api.get(`/requests/od/download/${id}`, { responseType: 'blob' });
-            const blobUrl = window.URL.createObjectURL(new Blob([res.data]));
-            const link = document.createElement('a');
-            link.href = blobUrl;
-            link.setAttribute('download', documentName || `od-document-${id}`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10000);
-        } catch (err) {
-            console.error('Failed to download document:', err);
-            alert('Failed to download document.');
-        }
-    };
-
     const getStatusBadge = (status) => {
         switch (status?.toLowerCase()) {
             case 'approved': return { label: 'APPROVED', class: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -250,6 +216,7 @@ const OD = () => {
                                         <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50 rounded-l-2xl">Date</th>
                                         <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Place / Location</th>
                                         <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Purpose</th>
+                                        <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Attachment</th>
                                         <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-left text-slate-500 uppercase bg-slate-50">Status</th>
                                         <th className="px-5 py-3.5 text-xs font-bold tracking-wider text-right text-slate-500 uppercase bg-slate-50 rounded-r-2xl">Actions</th>
                                     </tr>
@@ -257,8 +224,9 @@ const OD = () => {
                                 <tbody className="divide-y divide-slate-100">
                                     {ods.map((od) => {
                                         const badge = getStatusBadge(od.status);
+                                        const hasAttachment = Boolean(od.has_attachment || od.document_path || od.document_name);
                                         return (
-                                            <tr key={od.id} className="hover:bg-slate-50/70 transition-colors">
+                                            <tr key={od.id} data-testid={`my-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
                                                 <td className="px-5 py-4 text-sm font-bold text-slate-800">
                                                     {od.date}
                                                 </td>
@@ -267,6 +235,16 @@ const OD = () => {
                                                 </td>
                                                 <td className="px-5 py-4 text-sm text-slate-600 max-w-xs truncate">
                                                     {od.purpose}
+                                                </td>
+                                                <td className="px-5 py-4 text-xs whitespace-nowrap">
+                                                    <ODAttachmentActions
+                                                        odId={od.id}
+                                                        documentName={od.document_name}
+                                                        hasAttachment={hasAttachment}
+                                                        onView={openAttachment}
+                                                        onDownload={downloadAttachment}
+                                                        testIdPrefix="my-od"
+                                                    />
                                                 </td>
                                                 <td className="px-5 py-4 text-sm">
                                                     <span className={`inline-block px-3 py-1 text-[11px] font-extrabold uppercase rounded-full border ${badge.class}`}>
@@ -327,6 +305,19 @@ const OD = () => {
                                         <p className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-slate-150 italic">
                                             "{od.purpose}"
                                         </p>
+
+                                        {(od.has_attachment || od.document_path || od.document_name) && (
+                                            <div className="pt-0.5">
+                                                <ODAttachmentActions
+                                                    odId={od.id}
+                                                    documentName={od.document_name}
+                                                    hasAttachment={true}
+                                                    onView={openAttachment}
+                                                    onDownload={downloadAttachment}
+                                                    testIdPrefix="my-od-mobile"
+                                                />
+                                            </div>
+                                        )}
 
                                         <div className="flex items-center justify-between pt-1">
                                             <button
@@ -512,7 +503,7 @@ const OD = () => {
                                         <div className="flex flex-col items-center text-center">
                                             <UploadCloud className="w-10 h-10 text-slate-400 mb-2" />
                                             <p className="text-xs font-bold text-slate-700">Drag & drop document here, or <span className="text-blue-600 underline">browse</span></p>
-                                            <p className="text-[10px] text-slate-400 mt-1 font-medium">PDF, JPG, JPEG, or PNG (Max limit 100MB)</p>
+                                            <p className="text-[10px] text-slate-400 mt-1 font-medium">PDF, JPG, JPEG, or PNG (Max limit 10 MB)</p>
                                         </div>
                                     )}
                                 </div>
@@ -619,37 +610,27 @@ const OD = () => {
 
                             <div className="border-t border-slate-100 pt-4 mt-2">
                                 <span className="block text-xs font-bold text-slate-800 mb-2 uppercase tracking-wider">Supporting Documentation</span>
-                                {selectedOd.document_path ? (
-                                    <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-2xl flex items-center justify-between gap-4">
-                                        <div className="flex items-center gap-3 overflow-hidden">
+                                {(selectedOd.has_attachment || selectedOd.document_path || selectedOd.document_name) ? (
+                                    <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                                        <div className="flex items-center gap-3 overflow-hidden min-w-0">
                                             <FileText className="w-8 h-8 text-blue-600 flex-shrink-0" />
                                             <div className="overflow-hidden">
                                                 <p className="text-xs font-bold text-slate-800 truncate" title={selectedOd.document_name}>
-                                                    {selectedOd.document_name}
+                                                    {selectedOd.document_name || `od-document-${selectedOd.id}`}
                                                 </p>
                                                 <p className="text-[10px] text-slate-400">
                                                     Uploaded: {selectedOd.uploaded_at ? new Date(selectedOd.uploaded_at).toLocaleString() : 'N/A'}
                                                 </p>
                                             </div>
                                         </div>
-                                        <div className="flex gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleViewDocument(selectedOd.id)}
-                                                className="p-2 text-blue-600 hover:bg-blue-100/60 rounded-xl transition-colors"
-                                                title="View Document"
-                                            >
-                                                <Eye className="w-4 h-4" />
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleDownloadDocument(selectedOd.id, selectedOd.document_name)}
-                                                className="p-2 text-slate-600 hover:bg-slate-200/60 rounded-xl transition-colors"
-                                                title="Download Document"
-                                            >
-                                                <Download className="w-4 h-4" />
-                                            </button>
-                                        </div>
+                                        <ODAttachmentActions
+                                            odId={selectedOd.id}
+                                            documentName={selectedOd.document_name}
+                                            hasAttachment={true}
+                                            onView={openAttachment}
+                                            onDownload={downloadAttachment}
+                                            testIdPrefix="od-details"
+                                        />
                                     </div>
                                 ) : (
                                     <p className="text-xs text-slate-400 italic">No document attached.</p>
@@ -672,6 +653,11 @@ const OD = () => {
                     </div>
                 </div>
             )}
+            <ODAttachmentModal
+                previewDoc={previewDoc}
+                onClose={closeAttachment}
+                onDownload={downloadAttachment}
+            />
         </Layout>
     );
 };
