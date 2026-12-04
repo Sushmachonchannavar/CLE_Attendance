@@ -4,6 +4,14 @@ import { getDeviceId } from './device';
 
 const LIVE_BACKEND_URL = 'https://cle-attendance-1.onrender.com/api';
 
+export const APP_MODE =
+    import.meta.env.VITE_APP_MODE ||
+    (import.meta.env.MODE === 'prodtest'
+        ? 'prodtest'
+        : import.meta.env.DEV
+            ? 'local'
+            : 'production');
+
 export const getBaseURL = () => {
     const rawUrl = import.meta.env.VITE_API_URL;
 
@@ -71,7 +79,7 @@ export const getBaseURL = () => {
 };
 
 const resolvedBaseURL = getBaseURL();
-console.log(`[API] Base URL resolved to: ${resolvedBaseURL}`);
+console.log(`[API] Mode: ${APP_MODE} | Base URL: ${resolvedBaseURL}`);
 
 const api = axios.create({
     baseURL: resolvedBaseURL,

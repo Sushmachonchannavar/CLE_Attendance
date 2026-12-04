@@ -19,6 +19,9 @@ const sessionManager = require('../utils/sessionManager');
 // Institutional Administrator constant phone number (Real Admin)
 const ADMIN_CONSTANT_PHONE = (process.env.ADMIN_PHONE || '9448378417').trim();
 
+// Permanent Principal / HOI constant phone number (real SMS OTP only, no demo bypass)
+const PRINCIPAL_CONSTANT_PHONE = (process.env.PRINCIPAL_PHONE || '7411666177').replace(/\D/g, '').slice(-10);
+
 // Configured Demo Admin phone number (defaults to 9999999999)
 const getDemoAdminPhone = () => {
     try {
@@ -128,7 +131,14 @@ exports.login = async (req, res) => {
         }
     }
 
-    // Check if authorized demo login applies (Demo Admin 9999999999 or Demo Principal 8888888888)
+    // Strictly enforce Principal / HOI access: only the permanent registered Principal number is accepted
+    const isPrincipalRole = (role && ['hoi', 'principal'].includes(role.toLowerCase())) || (existingUser.role && ['hoi', 'principal'].includes(existingUser.role.toLowerCase()));
+    if (isPrincipalRole && tenDigits !== PRINCIPAL_CONSTANT_PHONE) {
+        console.warn('[AUTH FAILED] Unauthorized principal access attempt:', { phone: maskPhone(phone), role });
+        return res.status(403).json({ error: 'This mobile number is not authorized for Principal access.' });
+    }
+
+    // Check if authorized demo login applies (Demo Admin 9999999999 only; Principal & Staff strictly require real SMS OTP)
     if (isDemoLogin(tenDigits, role)) {
         console.log(`[AUTH DEMO] Demo OTP initiated for authorized ${role} user: ${maskPhone(phone)}`);
         const demoRes = handleDemoSendOtp(tenDigits, role, db);
@@ -138,9 +148,10 @@ exports.login = async (req, res) => {
     try {
         const result = await sendVerification(phone);
         if (result.success) {
-            // Never expose real Admin OTP in API responses under any circumstances
+            // Never expose real Admin or Principal OTP in API responses under any circumstances
             const isRealAdmin = tenDigits === adminTenDigits;
-            const includeTestOtp = process.env.NODE_ENV === 'test' && result.testOtp && !isRealAdmin;
+            const isPrincipal = tenDigits === PRINCIPAL_CONSTANT_PHONE;
+            const includeTestOtp = process.env.NODE_ENV === 'test' && result.testOtp && !isRealAdmin && !isPrincipal;
             return res.json({ 
                 success: true, 
                 message: 'OTP request submitted. Please check your registered mobile phone.',
@@ -304,12 +315,19 @@ exports.verify = async (req, res) => {
         }
     }
 
+    // Strictly enforce Principal / HOI access: only the permanent registered Principal number is accepted
+    const isPrincipalRole = (role && ['hoi', 'principal'].includes(role.toLowerCase())) || (user.role && ['hoi', 'principal'].includes(user.role.toLowerCase()));
+    if (isPrincipalRole && tenDigits !== PRINCIPAL_CONSTANT_PHONE) {
+        console.warn('[AUTH VERIFY FAILED] Unauthorized principal access attempt:', { phone: maskPhone(phone), role });
+        return res.status(403).json({ error: 'This mobile number is not authorized for Principal access.' });
+    }
+
     let verifyResult;
     if (isDemoLogin(tenDigits, role)) {
         console.log(`[AUTH DEMO] Verifying demo OTP for authorized ${role} user: ${maskPhone(phone)}`);
         verifyResult = verifyDemoOtp(tenDigits, role, otp, db);
     } else {
-        // Admin, Staff, and production: strictly verified against real SMS OTP gateway
+        // Admin, Principal, Staff, and production: strictly verified against real SMS OTP gateway
         verifyResult = await checkVerification(phone, otp);
     }
 
@@ -671,4 +689,5 @@ exports.updateProfile = (req, res) => {
 };
 
 exports.ADMIN_CONSTANT_PHONE = ADMIN_CONSTANT_PHONE;
+exports.PRINCIPAL_CONSTANT_PHONE = PRINCIPAL_CONSTANT_PHONE;
 

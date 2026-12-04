@@ -1,9 +1,9 @@
 const readline = require('readline');
 const db = require('../database');
 
-const DEMO_USER_IDS = [1, 2, 100, 101];
+const DEMO_USER_IDS = [1, 100, 101];
 const DEMO_PHONES = ['9999999999', '8888888888', '1234567890', '9876543210'];
-const DEMO_EMP_IDS = ['EMP000', 'EMP001', 'EMP100', 'EMP101'];
+const DEMO_EMP_IDS = ['EMP000', 'EMP100', 'EMP101'];
 
 function findDemoData() {
     const placeholders = DEMO_USER_IDS.map(() => '?').join(',');

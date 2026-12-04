@@ -3,22 +3,13 @@ import { useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout';
 import ODAttachmentModal, { ODAttachmentActions, useODAttachmentViewer } from '../components/ODAttachmentModal';
 import api from '../utils/api';
+import { getTodayDate, getTodayPartsIST } from '../utils/date';
 import { BarChart, Calendar, Download, FileSpreadsheet, Clock, User, CheckCircle, XCircle, FileClock } from 'lucide-react';
 
-const getInitialDate = () => {
-    try {
-        return new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Kolkata',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        }).format(new Date());
-    } catch {
-        return new Date().toISOString().split('T')[0];
-    }
-};
+const getInitialDate = () => getTodayDate();
 
 const Reports = () => {
+    const initialIST = React.useMemo(() => getTodayPartsIST(), []);
     const [searchParams, setSearchParams] = useSearchParams();
     const initialTab = ['daily', 'monthly', 'leave-od'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'daily';
     const [activeTab, setActiveTab] = useState(initialTab);
@@ -38,8 +29,8 @@ const Reports = () => {
         rejected: []
     });
     const [date, setDate] = useState(getInitialDate);
-    const [month, setMonth] = useState(new Date().getMonth() + 1);
-    const [year, setYear] = useState(new Date().getFullYear());
+    const [month, setMonth] = useState(initialIST.month);
+    const [year, setYear] = useState(initialIST.year);
     const [loading, setLoading] = useState(false);
     const [downloading, setDownloading] = useState(false);
     const { previewDoc, openAttachment, closeAttachment, downloadAttachment } = useODAttachmentViewer();

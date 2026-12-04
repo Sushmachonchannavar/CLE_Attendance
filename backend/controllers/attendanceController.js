@@ -5,6 +5,9 @@ const { sendAttendanceOTP, maskPhone } = require('../utils/sms');
 const { getAuthCookieOptions } = require('../utils/cookies');
 const { isDemoLogin, handleDemoSendOtp, verifyDemoOtp } = require('../utils/demoAuth');
 
+// Permanent Principal / HOI constant phone number (real SMS OTP only, no demo bypass)
+const PRINCIPAL_CONSTANT_PHONE = (process.env.PRINCIPAL_PHONE || '7411666177').replace(/\D/g, '').slice(-10);
+
 // Campus Geofence (Configurable via env; Centroid default Lat: 16.426026, Lng: 74.589250, Radius: 300m)
 const DEFAULT_LAT = 16.426026;
 const DEFAULT_LNG = 74.589250;
@@ -338,6 +341,14 @@ exports.sendOTP = async (req, res) => {
             return res.status(400).json({ error: 'User does not have a registered mobile number.' });
         }
 
+        // Strictly enforce Principal / HOI access: only the permanent registered Principal number is accepted
+        const activeTenDigits = String(activePhone).replace(/\D/g, '').slice(-10);
+        const isPrincipalUser = (role && ['hoi', 'principal'].includes(role.toLowerCase())) || (user.role && ['hoi', 'principal'].includes(user.role.toLowerCase()));
+        if (isPrincipalUser && activeTenDigits !== PRINCIPAL_CONSTANT_PHONE) {
+            console.warn('[OTP FAILED] Unauthorized principal access attempt:', { phone: maskPhone(activePhone), role });
+            return res.status(403).json({ error: 'This mobile number is not authorized for Principal access.' });
+        }
+
         // 2. Lockout check
         const lockout = checkLockout(activeEmpId) || checkLockout(activePhone);
         if (lockout) {
@@ -348,7 +359,7 @@ exports.sendOTP = async (req, res) => {
             });
         }
 
-        // Check if authorized demo login applies (Principal testing only; Admin & Staff strictly use real SMS OTP)
+        // Check if authorized demo login applies (Demo Admin testing only; Real Admin, Principal & Staff strictly use real SMS OTP)
         if (isDemoLogin(activePhone, role)) {
             console.log(`[ATTENDANCE DEMO] Demo OTP initiated for authorized ${role} user: ${maskPhone(activePhone)}`);
             const demoRes = handleDemoSendOtp(activePhone, role, db);
@@ -483,6 +494,14 @@ exports.verifyOTP = async (req, res) => {
 
         const activeEmpId = user.employee_id || `EMP-${user.phone}`;
         const activePhone = user.phone;
+
+        // Strictly enforce Principal / HOI access: only the permanent registered Principal number is accepted
+        const activeTenDigits = String(activePhone || '').replace(/\D/g, '').slice(-10);
+        const isPrincipalUser = (role && ['hoi', 'principal'].includes(role.toLowerCase())) || (user.role && ['hoi', 'principal'].includes(user.role.toLowerCase()));
+        if (isPrincipalUser && activeTenDigits !== PRINCIPAL_CONSTANT_PHONE) {
+            console.warn('[OTP VERIFY FAILED] Unauthorized principal access attempt:', { phone: maskPhone(activePhone), role });
+            return res.status(403).json({ error: 'This mobile number is not authorized for Principal access.' });
+        }
 
         // 2. Lockout check
         const lockout = checkLockout(activeEmpId) || checkLockout(activePhone);

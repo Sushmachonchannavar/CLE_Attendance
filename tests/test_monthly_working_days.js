@@ -200,7 +200,7 @@ function startStaticServer() {
     try {
       for (const roleUser of [
         { id: 155, name: 'System Administrator', phone: '9448378417', role: 'admin' },
-        { id: 2, name: 'Principal', phone: '8888888888', role: 'hoi' }
+        { id: 2, name: 'Principal', phone: '7411666177', role: 'hoi' }
       ]) {
         const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
         const page = await context.newPage();
