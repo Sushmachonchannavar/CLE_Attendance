@@ -178,9 +178,9 @@ async function runSuite() {
         console.log('✓ PASS: Automatic punch-out saved in SQLite; user session remains fully authenticated.');
 
         // -------------------------------------------------------------
-        // TEST 6: Re-Punch In / Duty Resume When Staff Returns Inside Campus
+        // TEST 6: Duplicate Punch / Re-Entry Cannot Overwrite Completed Attendance
         // -------------------------------------------------------------
-        console.log('\n[TEST 6] Verifying staff can re-punch in / resume duty when returning to campus...');
+        console.log('\n[TEST 6] Verifying completed punch-out timestamp cannot be cleared or overwritten on campus re-entry...');
         const reEnterReq = {
             user: { id: staffInDb.id, phone: staffInDb.phone, role: 'staff', name: staffInDb.name, employeeId: staffInDb.employee_id },
             body: { lat: CAMPUS_INSIDE_LAT, lng: CAMPUS_INSIDE_LNG }
@@ -188,15 +188,16 @@ async function runSuite() {
         const reEnterRes = createMockRes();
         attendanceController.punch(reEnterReq, reEnterRes);
 
-        assert.strictEqual(reEnterRes.getStatus(), 200, `Re-entering campus punch should succeed with 200, got ${reEnterRes.getStatus()}`);
-        assert.ok(reEnterRes.getData().message.includes('Resumed') || reEnterRes.getData().isResumed, 'Should indicate resumed duty');
+        assert.strictEqual(reEnterRes.getStatus(), 409, `Re-entering campus punch after punch-out must reject with 409, got ${reEnterRes.getStatus()}`);
+        assert.strictEqual(reEnterRes.getData().alreadyCompleted, true, 'Response must flag alreadyCompleted: true');
 
-        const resumedRecord = db.prepare('SELECT * FROM attendance WHERE user_id = ?').get(staffInDb.id);
-        assert.strictEqual(resumedRecord.punch_out_time, null, 'Punch out time must be reset to NULL to resume active duty');
+        const immutableRecord = db.prepare('SELECT * FROM attendance WHERE user_id = ?').get(staffInDb.id);
+        assert.strictEqual(immutableRecord.punch_out_time, punchedOutRecord.punch_out_time, 'Original punch_out_time must remain untouched in SQLite');
+        assert.strictEqual(immutableRecord.punch_out_utc, punchedOutRecord.punch_out_utc, 'Original punch_out_utc must remain untouched in SQLite');
 
-        const resumedLoc = db.prepare('SELECT * FROM employee_locations WHERE user_id = ?').get(staffInDb.id);
-        assert.strictEqual(resumedLoc.is_tracking, 1, 'Location tracking must resume active tracking');
-        console.log('✓ PASS: Staff member successfully resumed duty upon re-entering campus.');
+        const stillStoppedLoc = db.prepare('SELECT * FROM employee_locations WHERE user_id = ?').get(staffInDb.id);
+        assert.strictEqual(stillStoppedLoc.is_tracking, 0, 'Location tracking must remain stopped after completed punch-out');
+        console.log('✓ PASS: Completed punch-out timestamp is immutable; duplicate/re-punch attempts rejected.');
 
         // -------------------------------------------------------------
         // TEST 7: Database Restart Simulation & Persistence

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/Layout';
 import ODAttachmentModal, { ODAttachmentActions, useODAttachmentViewer } from '../components/ODAttachmentModal';
 import api from '../utils/api';
-import { getTodayDate } from '../utils/date';
+import { getTodayDate, countInclusiveODDays, getODDateSummary } from '../utils/date';
 import { Plus, X, Trash2, UploadCloud, FileText, Eye, Calendar, MapPin } from 'lucide-react';
 
 const OD = () => {
@@ -13,7 +13,8 @@ const OD = () => {
     const [formData, setFormData] = useState({
         purpose: '',
         place: '',
-        date: ''
+        start_date: '',
+        end_date: ''
     });
 
     // File upload states
@@ -103,13 +104,23 @@ const OD = () => {
         e.preventDefault();
 
         const today = getTodayDate();
-        if (!formData.date || formData.date < today) {
-            alert('OD date cannot be in the past. Please select today or a future date.');
+        if (!formData.start_date || formData.start_date < today) {
+            alert('OD start date cannot be in the past. Please select today or a future date.');
+            return;
+        }
+        if (!formData.end_date || formData.end_date < today) {
+            alert('OD end date cannot be in the past. Please select today or a future date.');
+            return;
+        }
+        if (formData.start_date > formData.end_date) {
+            alert('OD start date cannot be after end date.');
             return;
         }
 
         const data = new FormData();
-        data.append('date', formData.date);
+        data.append('start_date', formData.start_date);
+        data.append('end_date', formData.end_date);
+        data.append('date', formData.start_date);
         data.append('place', formData.place);
         data.append('purpose', formData.purpose);
         if (selectedFile) {
@@ -131,7 +142,7 @@ const OD = () => {
             });
             setShowModal(false);
             fetchOds();
-            setFormData({ purpose: '', place: '', date: '' });
+            setFormData({ purpose: '', place: '', start_date: '', end_date: '' });
             setSelectedFile(null);
             alert('OD applied successfully!');
         } catch (err) {
@@ -225,10 +236,14 @@ const OD = () => {
                                     {ods.map((od) => {
                                         const badge = getStatusBadge(od.status);
                                         const hasAttachment = Boolean(od.has_attachment || od.document_path || od.document_name);
+                                        const dateSummary = getODDateSummary(od);
                                         return (
                                             <tr key={od.id} data-testid={`my-od-row-${od.id}`} className="hover:bg-slate-50/70 transition-colors">
                                                 <td className="px-5 py-4 text-sm font-bold text-slate-800">
-                                                    {od.date}
+                                                    <div>{dateSummary.rangeText}</div>
+                                                    <div className="text-[11px] font-semibold text-blue-700 mt-0.5">
+                                                        {dateSummary.days} {dateSummary.days === 1 ? 'Day' : 'Days'}
+                                                    </div>
                                                 </td>
                                                 <td className="px-5 py-4 text-sm font-semibold text-slate-700">
                                                     {od.place}
@@ -285,6 +300,7 @@ const OD = () => {
                         <div className="md:hidden space-y-3">
                             {ods.map((od) => {
                                 const badge = getStatusBadge(od.status);
+                                const dateSummary = getODDateSummary(od);
                                 return (
                                     <div key={od.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
                                         <div className="flex items-center justify-between">
@@ -299,7 +315,7 @@ const OD = () => {
 
                                         <div className="text-xs text-slate-600 flex items-center gap-1.5">
                                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                                            <span>Date: <strong>{od.date}</strong></span>
+                                            <span>Date: <strong>{dateSummary.rangeText}</strong> ({dateSummary.days} {dateSummary.days === 1 ? 'Day' : 'Days'})</span>
                                         </div>
 
                                         <p className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-slate-150 italic">
@@ -380,32 +396,37 @@ const OD = () => {
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
-                                    <label htmlFor="od_date" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                        OD Date
+                                    <label htmlFor="od_start_date" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                        OD Start Date
                                     </label>
                                     <input
-                                        id="od_date"
+                                        id="od_start_date"
+                                        name="start_date"
                                         type="date"
                                         min={todayDate}
                                         className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                                        value={formData.date}
+                                        value={formData.start_date}
                                         onChange={(e) => {
                                             const val = e.target.value;
                                             const currentToday = getTodayDate();
                                             if (val && val < currentToday) {
                                                 e.target.value = '';
-                                                setFormData(prev => ({ ...prev, date: '' }));
+                                                setFormData(prev => ({ ...prev, start_date: '' }));
                                                 alert('Past dates are not allowed. Please select today or a future date.');
                                                 return;
                                             }
-                                            setFormData(prev => ({ ...prev, date: val }));
+                                            setFormData(prev => ({
+                                                ...prev,
+                                                start_date: val,
+                                                end_date: !val ? prev.end_date : (!prev.end_date || prev.end_date < val ? val : prev.end_date)
+                                            }));
                                         }}
                                         onBlur={(e) => {
                                             const val = e.target.value;
                                             const currentToday = getTodayDate();
                                             if (val && val < currentToday) {
                                                 e.target.value = '';
-                                                setFormData(prev => ({ ...prev, date: '' }));
+                                                setFormData(prev => ({ ...prev, start_date: '' }));
                                                 alert('Past dates are not allowed. Please select today or a future date.');
                                             }
                                         }}
@@ -414,20 +435,68 @@ const OD = () => {
                                     />
                                 </div>
                                 <div>
-                                    <label htmlFor="od_place" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                        Location / Institution
+                                    <label htmlFor="od_end_date" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                        OD End Date
                                     </label>
                                     <input
-                                        id="od_place"
-                                        type="text"
-                                        className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                                        value={formData.place}
-                                        onChange={(e) => setFormData({ ...formData, place: e.target.value })}
-                                        placeholder="e.g. VTU Headquarters, Belagavi"
+                                        id="od_end_date"
+                                        name="end_date"
+                                        type="date"
+                                        min={formData.start_date || todayDate}
+                                        className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                                        value={formData.end_date}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            const minAllowed = formData.start_date || getTodayDate();
+                                            if (val && val < minAllowed) {
+                                                e.target.value = '';
+                                                setFormData(prev => ({ ...prev, end_date: '' }));
+                                                alert('OD end date cannot be before start date or in the past.');
+                                                return;
+                                            }
+                                            setFormData(prev => ({ ...prev, end_date: val }));
+                                        }}
+                                        onBlur={(e) => {
+                                            const val = e.target.value;
+                                            const minAllowed = formData.start_date || getTodayDate();
+                                            if (val && val < minAllowed) {
+                                                e.target.value = '';
+                                                setFormData(prev => ({ ...prev, end_date: '' }));
+                                                alert('OD end date cannot be before start date or in the past.');
+                                            }
+                                        }}
                                         required
                                         disabled={isUploading}
                                     />
                                 </div>
+                            </div>
+
+                            {formData.start_date && formData.end_date && (
+                                <div
+                                    data-testid="od-calculated-days"
+                                    className="px-3.5 py-2 rounded-xl bg-blue-50/70 border border-blue-200/80 flex items-center justify-between text-xs font-bold text-blue-800"
+                                >
+                                    <span>Selected Duration ({formData.start_date} → {formData.end_date})</span>
+                                    <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white">
+                                        {countInclusiveODDays(formData.start_date, formData.end_date)} {countInclusiveODDays(formData.start_date, formData.end_date) === 1 ? 'Day' : 'Days'}
+                                    </span>
+                                </div>
+                            )}
+
+                            <div>
+                                <label htmlFor="od_place" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                    Location / Institution
+                                </label>
+                                <input
+                                    id="od_place"
+                                    type="text"
+                                    className="w-full px-3.5 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                                    value={formData.place}
+                                    onChange={(e) => setFormData({ ...formData, place: e.target.value })}
+                                    placeholder="e.g. VTU Headquarters, Belagavi"
+                                    required
+                                    disabled={isUploading}
+                                />
                             </div>
 
                             <div>
@@ -579,8 +648,10 @@ const OD = () => {
                         <div className="space-y-4">
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Date</span>
-                                    <span className="text-sm font-bold text-slate-800">{selectedOd.date}</span>
+                                    <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Date Range</span>
+                                    <span className="text-sm font-bold text-slate-800">
+                                        {getODDateSummary(selectedOd).rangeText} ({getODDateSummary(selectedOd).days} {getODDateSummary(selectedOd).days === 1 ? 'Day' : 'Days'})
+                                    </span>
                                 </div>
                                 <div>
                                     <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Location</span>

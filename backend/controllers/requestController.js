@@ -1,7 +1,7 @@
 const db = require('../database');
 const fs = require('fs');
 const path = require('path');
-const { getKolkataDate } = require('../utils/time');
+const { getKolkataDate, isValidDateString, countInclusiveCalendarDays } = require('../utils/time');
 const {
     MAX_OD_FILE_SIZE_MB,
     MAX_OD_FILE_SIZE_BYTES,
@@ -12,6 +12,32 @@ const {
     computeSha256,
     readStoredODDocument
 } = require('../utils/odStorage');
+const {
+    resolveInstituteScope,
+    buildInstituteUserCondition,
+    getUserInstituteId
+} = require('../utils/institutes');
+
+function verifyPrincipalRecordAccess(reqUser, targetUserId) {
+    const scope = resolveInstituteScope(db, reqUser);
+    if (!scope.authorized) {
+        return { allowed: false, status: scope.status, error: scope.error, code: scope.code };
+    }
+    if (!scope.isScoped) {
+        return { allowed: true, scope };
+    }
+    const targetUser = db.prepare('SELECT id, role, college, institute_id FROM users WHERE id = ?').get(targetUserId);
+    const targetInstId = getUserInstituteId(targetUser);
+    if (!targetUser || targetInstId !== scope.instituteId) {
+        return {
+            allowed: false,
+            status: 403,
+            code: 'INSTITUTE_ACCESS_DENIED',
+            error: 'Forbidden. You can only manage records belonging to your selected institute.'
+        };
+    }
+    return { allowed: true, scope };
+}
 
 function cleanupUploadedFile(file) {
     if (file && file.path) {
@@ -45,6 +71,14 @@ function resolveAuthorizedODDocument(req, res, actionVerb) {
         return null;
     }
 
+    if (isPrincipal && !isOwner) {
+        const instAccess = verifyPrincipalRecordAccess(req.user, od.user_id);
+        if (!instAccess.allowed) {
+            res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
+            return null;
+        }
+    }
+
     const stored = readStoredODDocument(db, od);
     if (!stored) {
         if (!od.document_path && !od.document_name) {
@@ -59,14 +93,28 @@ function resolveAuthorizedODDocument(req, res, actionVerb) {
 }
 
 /**
- * Validates whether a string is a valid ISO calendar date (YYYY-MM-DD)
+ * Parses YYYY-MM-DD strictly as local calendar Date without UTC shift.
  */
-function isValidISODate(dateStr) {
-    if (!dateStr || typeof dateStr !== 'string') return false;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+function parseLocalDate(dateStr) {
+    if (!isValidDateString(dateStr)) return new Date(dateStr);
     const [y, m, d] = dateStr.split('-').map(Number);
-    const date = new Date(Date.UTC(y, m - 1, d));
-    return date.getUTCFullYear() === y && (date.getUTCMonth() + 1) === m && date.getUTCDate() === d;
+    return new Date(y, m - 1, d);
+}
+
+function normalizeODRecord(row) {
+    if (!row) return null;
+    const startDate = row.start_date || row.date;
+    const endDate = row.end_date || startDate;
+    const totalDays = (Number.isInteger(row.total_days) && row.total_days > 0)
+        ? row.total_days
+        : countInclusiveCalendarDays(startDate, endDate);
+    return {
+        ...row,
+        date: startDate,
+        start_date: startDate,
+        end_date: endDate,
+        total_days: totalDays
+    };
 }
 
 // Leaves
@@ -83,7 +131,7 @@ exports.applyLeave = (req, res) => {
         }
 
         // Strict Date Format & Calendar Validation
-        if (!isValidISODate(start_date) || !isValidISODate(end_date)) {
+        if (!isValidDateString(start_date) || !isValidDateString(end_date)) {
             return res.status(400).json({ error: 'Invalid date format. Dates must be valid calendar dates in YYYY-MM-DD format.' });
         }
 
@@ -180,11 +228,15 @@ exports.updateLeaveStatus = (req, res) => {
         if (userRole === 'admin') {
             // Admin has universal approval privilege
         } else if (userRole === 'hoi' || userRole === 'principal') {
-            // Principal can only approve/reject STAFF leaves, cannot approve own or other principal leaves
+            // Principal can only approve/reject STAFF leaves within their selected institute
             if (leave.role !== 'STAFF' || leave.user_id === req.user.id) {
                 return res.status(403).json({ 
                     error: 'Forbidden. Principals are only authorized to review Staff leave requests and cannot approve their own requests.' 
                 });
+            }
+            const instAccess = verifyPrincipalRecordAccess(req.user, leave.user_id);
+            if (!instAccess.allowed) {
+                return res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
             }
         } else {
             return res.status(403).json({ error: 'Forbidden. Insufficient permissions to update leave status.' });
@@ -237,41 +289,66 @@ exports.updateLeaveStatus = (req, res) => {
 // OD Requests
 exports.applyOD = (req, res) => {
     try {
-        const { purpose, place, date } = req.body;
+        const { purpose, place, date, start_date, end_date } = req.body;
         if (!req.user) {
             cleanupUploadedFile(req.file);
             return res.status(401).json({ error: 'Unauthorized' });
         }
         const userId = req.user.id;
 
-        if (!purpose || !place || !date) {
+        const effectiveStart = typeof start_date === 'string' && start_date.trim()
+            ? start_date.trim()
+            : (typeof date === 'string' ? date.trim() : '');
+        const effectiveEnd = typeof end_date === 'string' && end_date.trim()
+            ? end_date.trim()
+            : effectiveStart;
+
+        if (!purpose || !place || !effectiveStart || !effectiveEnd) {
             cleanupUploadedFile(req.file);
             return res.status(400).json({ error: 'Missing required fields' });
         }
 
         // Strict Date Format & Calendar Validation
-        if (!isValidISODate(date)) {
+        if (!isValidDateString(effectiveStart) || !isValidDateString(effectiveEnd)) {
             cleanupUploadedFile(req.file);
-            return res.status(400).json({ error: 'Invalid date format. Date must be a valid calendar date in YYYY-MM-DD format.' });
+            return res.status(400).json({ error: 'Invalid date format. Dates must be valid calendar dates in YYYY-MM-DD format.' });
         }
 
         const today = getKolkataDate();
-        if (date < today) {
+        if (effectiveStart < today) {
             cleanupUploadedFile(req.file);
-            return res.status(400).json({ error: 'OD date cannot be in the past. You can only select today or future dates.' });
+            return res.status(400).json({ error: 'OD start date cannot be in the past. You can only select today or future dates.' });
+        }
+        if (effectiveEnd < today) {
+            cleanupUploadedFile(req.file);
+            return res.status(400).json({ error: 'OD end date cannot be in the past. You can only select today or future dates.' });
+        }
+        if (effectiveStart > effectiveEnd) {
+            cleanupUploadedFile(req.file);
+            return res.status(400).json({ error: 'OD start date cannot be after end date.' });
         }
 
-        // Prevent duplicate non-rejected OD applications for the same date, place, and purpose
+        const totalDays = countInclusiveCalendarDays(effectiveStart, effectiveEnd);
+
+        // Prevent duplicate/overlapping non-rejected OD applications for the same place and purpose
         const duplicateOD = db.prepare(`
-            SELECT id FROM od_requests
-            WHERE user_id = ? AND date = ? AND LOWER(TRIM(place)) = LOWER(TRIM(?)) AND LOWER(TRIM(purpose)) = LOWER(TRIM(?)) AND status != 'rejected'
+            SELECT id, COALESCE(start_date, date) AS s_date, COALESCE(end_date, date) AS e_date
+            FROM od_requests
+            WHERE user_id = ?
+              AND NOT (COALESCE(end_date, date) < ? OR COALESCE(start_date, date) > ?)
+              AND LOWER(TRIM(place)) = LOWER(TRIM(?))
+              AND LOWER(TRIM(purpose)) = LOWER(TRIM(?))
+              AND status != 'rejected'
             LIMIT 1
-        `).get(userId, date, place, purpose);
+        `).get(userId, effectiveStart, effectiveEnd, place, purpose);
 
         if (duplicateOD) {
             cleanupUploadedFile(req.file);
+            const dupRange = duplicateOD.s_date === duplicateOD.e_date
+                ? duplicateOD.s_date
+                : `${duplicateOD.s_date} to ${duplicateOD.e_date}`;
             return res.status(400).json({
-                error: `You already have an active or pending OD application for ${date} at ${place}.`
+                error: `You already have an active or pending OD application covering ${dupRange} at ${place}.`
             });
         }
 
@@ -315,13 +392,16 @@ exports.applyOD = (req, res) => {
 
         const insertTx = db.transaction(() => {
             const result = db.prepare(`
-                INSERT INTO od_requests (user_id, purpose, place, date, role, document_name, document_path, document_mime, document_size, uploaded_at, created_at) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO od_requests (user_id, purpose, place, date, start_date, end_date, total_days, role, document_name, document_path, document_mime, document_size, uploaded_at, created_at) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `).run(
                 userId,
                 purpose,
                 place,
-                date,
+                effectiveStart,
+                effectiveStart,
+                effectiveEnd,
+                totalDays,
                 roleVal,
                 documentName,
                 documentPath,
@@ -356,6 +436,10 @@ exports.applyOD = (req, res) => {
         res.json({
             message: 'OD requested successfully',
             id: odId,
+            date: effectiveStart,
+            start_date: effectiveStart,
+            end_date: effectiveEnd,
+            total_days: totalDays,
             has_attachment: Boolean(fileBuffer),
             document_name: documentName
         });
@@ -380,9 +464,9 @@ exports.getODs = (req, res) => {
             FROM od_requests o
             LEFT JOIN users rev ON o.reviewed_by = rev.id
             WHERE o.user_id = ? 
-            ORDER BY o.date DESC, o.id DESC
+            ORDER BY COALESCE(o.start_date, o.date) DESC, o.id DESC
         `).all(userId);
-        res.json(ods);
+        res.json(ods.map(normalizeODRecord));
     } catch (err) {
         console.error('Error fetching ODs:', err.message || err);
         res.status(500).json({ error: 'Failed to fetch ODs' });
@@ -420,20 +504,25 @@ exports.updateODStatus = (req, res) => {
         if (userRole === 'admin') {
             // Admin has universal approval privilege
         } else if (userRole === 'hoi' || userRole === 'principal') {
-            // Principal can only approve/reject STAFF OD requests, cannot approve own or other principal requests
+            // Principal can only approve/reject STAFF OD requests within their selected institute
             if (od.role !== 'STAFF' || od.user_id === req.user.id) {
                 return res.status(403).json({ 
                     error: 'Forbidden. Principals are only authorized to review Staff OD requests and cannot approve their own requests.' 
                 });
             }
+            const instAccess = verifyPrincipalRecordAccess(req.user, od.user_id);
+            if (!instAccess.allowed) {
+                return res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
+            }
         } else {
             return res.status(403).json({ error: 'Forbidden. Insufficient permissions to update OD status.' });
         }
 
-        // Rule: Cannot approve an OD application whose date has already passed
+        // Rule: Cannot approve an OD application whose end date has already passed
         const todayStrOD = getKolkataDate();
-        if (status === 'approved' && od.date < todayStrOD) {
-            return res.status(400).json({ error: 'Cannot approve an expired OD request. Event date has already passed.' });
+        const effectiveEndDate = od.end_date || od.date;
+        if (status === 'approved' && effectiveEndDate < todayStrOD) {
+            return res.status(400).json({ error: 'Cannot approve an expired OD request. End date has already passed.' });
         }
 
         const decisionTime = new Date().toISOString();
@@ -482,7 +571,7 @@ exports.getAllLeaves = (req, res) => {
         let query = `
             SELECT l.id, l.user_id, l.type, l.start_date, l.end_date, l.reason, l.status, l.role,
                    l.created_at, l.reviewed_by, l.decision_time, l.decision_reason,
-                   u.name, u.phone, u.department,
+                   u.name, u.phone, u.department, u.college, u.institute_id,
                    rev.name AS reviewer_name
             FROM leaves l 
             LEFT JOIN users u ON l.user_id = u.id
@@ -492,10 +581,17 @@ exports.getAllLeaves = (req, res) => {
         let conditions = [];
 
         if (userRole === 'hoi' || userRole === 'principal') {
-            // Principals are scoped exclusively to staff requests (and not their own)
+            const scope = resolveInstituteScope(db, req.user);
+            if (!scope.authorized) {
+                return res.status(scope.status).json({ error: scope.error, code: scope.code });
+            }
+            const instFilter = buildInstituteUserCondition('u', scope.instituteId);
+            // Principals are scoped exclusively to staff requests within their selected institute
             conditions.push("l.role = 'STAFF'");
             conditions.push("l.user_id != ?");
             params.push(req.user.id);
+            conditions.push(instFilter.clause);
+            params.push(...instFilter.params);
         } else if (userRole === 'admin') {
             if (role) {
                 conditions.push("l.role = ?");
@@ -524,13 +620,13 @@ exports.getAllODs = (req, res) => {
         const { role } = req.query; // 'STAFF' or 'PRINCIPAL'
 
         let query = `
-            SELECT o.id, o.user_id, o.purpose, o.place, o.date, o.status, o.role,
+            SELECT o.id, o.user_id, o.purpose, o.place, o.date, o.start_date, o.end_date, o.total_days, o.status, o.role,
                    o.document_name, o.document_path, o.document_mime, o.document_size, o.uploaded_at, o.created_at,
                    CASE WHEN (o.document_path IS NOT NULL AND TRIM(o.document_path) != '')
                           OR EXISTS (SELECT 1 FROM od_documents d WHERE d.od_id = o.id)
                         THEN 1 ELSE 0 END AS has_attachment,
                    o.reviewed_by, o.decision_time, o.decision_reason,
-                   u.name, u.phone, u.department, u.employee_id,
+                   u.name, u.phone, u.department, u.employee_id, u.college, u.institute_id,
                    rev.name AS reviewer_name
             FROM od_requests o 
             LEFT JOIN users u ON o.user_id = u.id
@@ -540,10 +636,17 @@ exports.getAllODs = (req, res) => {
         let conditions = [];
 
         if (userRole === 'hoi' || userRole === 'principal') {
-            // Principals are scoped exclusively to staff requests (and not their own)
+            const scope = resolveInstituteScope(db, req.user);
+            if (!scope.authorized) {
+                return res.status(scope.status).json({ error: scope.error, code: scope.code });
+            }
+            const instFilter = buildInstituteUserCondition('u', scope.instituteId);
+            // Principals are scoped exclusively to staff requests within their selected institute
             conditions.push("o.role = 'STAFF'");
             conditions.push("o.user_id != ?");
             params.push(req.user.id);
+            conditions.push(instFilter.clause);
+            params.push(...instFilter.params);
         } else if (userRole === 'admin') {
             if (role) {
                 conditions.push("o.role = ?");
@@ -556,10 +659,10 @@ exports.getAllODs = (req, res) => {
         if (conditions.length > 0) {
             query += ` WHERE ${conditions.join(' AND ')}`;
         }
-        query += ` ORDER BY o.date DESC`;
+        query += ` ORDER BY COALESCE(o.start_date, o.date) DESC, o.id DESC`;
 
         const ods = db.prepare(query).all(...params);
-        res.json(ods);
+        res.json(ods.map(normalizeODRecord));
     } catch (err) {
         console.error('Error fetching all ODs:', err.stack || err.message || err);
         res.status(500).json({ error: 'Failed to fetch ODs due to an internal server error.' });
@@ -596,6 +699,13 @@ exports.getAuditHistory = (req, res) => {
             return res.status(403).json({ error: 'Forbidden. You do not have permission to view this audit history.' });
         }
 
+        if (isPrincipal && !isOwner) {
+            const instAccess = verifyPrincipalRecordAccess(req.user, target.user_id);
+            if (!instAccess.allowed) {
+                return res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
+            }
+        }
+
         const logs = db.prepare(`
             SELECT a.id, a.request_type, a.request_id, a.reviewer_id, a.reviewer_role, 
                    a.previous_status, a.new_status, a.decision_reason, a.created_at,
@@ -624,8 +734,14 @@ exports.deleteLeave = (req, res) => {
         const isPrincipal = req.user.role?.toLowerCase() === 'hoi' || req.user.role?.toLowerCase() === 'principal';
 
         if (isAdmin || (isPrincipal && leave.role === 'STAFF')) {
+            if (isPrincipal && !isOwner) {
+                const instAccess = verifyPrincipalRecordAccess(req.user, leave.user_id);
+                if (!instAccess.allowed) {
+                    return res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
+                }
+            }
             // Rule: Only after 1 month
-            const applyDate = new Date(leave.start_date);
+            const applyDate = parseLocalDate(leave.start_date);
             const oneMonthAgo = new Date();
             oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
             if (applyDate > oneMonthAgo) {
@@ -654,8 +770,14 @@ exports.deleteOD = (req, res) => {
         const isPrincipal = req.user.role?.toLowerCase() === 'hoi' || req.user.role?.toLowerCase() === 'principal';
 
         if (isAdmin || (isPrincipal && (!od.role || od.role.toUpperCase() === 'STAFF'))) {
+            if (isPrincipal && !isOwner) {
+                const instAccess = verifyPrincipalRecordAccess(req.user, od.user_id);
+                if (!instAccess.allowed) {
+                    return res.status(instAccess.status).json({ error: instAccess.error, code: instAccess.code });
+                }
+            }
             // Rule: Only after 1 month
-            const applyDate = new Date(od.date);
+            const applyDate = parseLocalDate(od.start_date || od.date);
             const oneMonthAgo = new Date();
             oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
             if (applyDate > oneMonthAgo) {

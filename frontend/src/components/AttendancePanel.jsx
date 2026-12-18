@@ -16,6 +16,16 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap } fro
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import api from '../utils/api';
+import { formatSavedPunchTimeIST } from '../utils/date';
+import {
+    CAMPUS_LAT,
+    CAMPUS_LNG,
+    CAMPUS_GEOFENCE,
+    GEOFENCE_RADIUS_METERS,
+    PRIVACY_RADIUS_METERS,
+    getDistanceFromLatLonInMeters,
+    isInsideCampusGeofence
+} from '../utils/geofence';
 import { useAuth } from '../context/AuthContext';
 
 // Fix for default marker icons in Leaflet with Vite
@@ -67,61 +77,6 @@ const RecenterMap = ({ coords }) => {
     return null;
 };
 
-const isPointInPolygon = (lat, lng, polygon) => {
-    let x = lat, y = lng;
-    let inside = false;
-    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-        let xi = polygon[i].lat, yi = polygon[i].lng;
-        let xj = polygon[j].lat, yj = polygon[j].lng;
-
-        let intersect = ((yi > y) !== (yj > y))
-            && (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
-        if (intersect) inside = !inside;
-    }
-    return inside;
-};
-
-const deg2rad = (deg) => {
-    return deg * (Math.PI / 180);
-};
-
-const getDistanceFromLatLonInMeters = (lat1, lon1, lat2, lon2) => {
-    var R = 6371; // Radius of the earth in km
-    var dLat = deg2rad(lat2 - lat1);
-    var dLon = deg2rad(lon2 - lon1);
-    var a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    var d = R * c * 1000; // Distance in meters
-    return d;
-};
-
-const DEFAULT_LAT = 16.426026;
-const DEFAULT_LNG = 74.589250;
-const CAMPUS_LAT = import.meta.env.VITE_CAMPUS_LAT ? parseFloat(import.meta.env.VITE_CAMPUS_LAT) : DEFAULT_LAT;
-const CAMPUS_LNG = import.meta.env.VITE_CAMPUS_LNG ? parseFloat(import.meta.env.VITE_CAMPUS_LNG) : DEFAULT_LNG;
-
-const GEOFENCE_RADIUS_METERS = 300;
-const PRIVACY_RADIUS_METERS = 500; // Live map & tracing active up to 500m campus perimeter
-const GEOFENCE_SCALE = GEOFENCE_RADIUS_METERS / 600;
-
-// Campus perimeter boundary polygon (300m)
-const CAMPUS_GEOFENCE = [
-    { lat: CAMPUS_LAT + 0.005396 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.000000 * GEOFENCE_SCALE }, // North (~300m)
-    { lat: CAMPUS_LAT + 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.002813 * GEOFENCE_SCALE }, // North-Northeast (~300m)
-    { lat: CAMPUS_LAT + 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.004872 * GEOFENCE_SCALE }, // East-Northeast (~300m)
-    { lat: CAMPUS_LAT + 0.000000 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.005626 * GEOFENCE_SCALE }, // East (~300m)
-    { lat: CAMPUS_LAT - 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.004872 * GEOFENCE_SCALE }, // East-Southeast (~300m)
-    { lat: CAMPUS_LAT - 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.002813 * GEOFENCE_SCALE }, // South-Southeast (~300m)
-    { lat: CAMPUS_LAT - 0.005396 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.000000 * GEOFENCE_SCALE }, // South (~300m)
-    { lat: CAMPUS_LAT - 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.002813 * GEOFENCE_SCALE }, // South-Southwest (~300m)
-    { lat: CAMPUS_LAT - 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.004872 * GEOFENCE_SCALE }, // West-Southwest (~300m)
-    { lat: CAMPUS_LAT + 0.000000 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.005626 * GEOFENCE_SCALE }, // West (~300m)
-    { lat: CAMPUS_LAT + 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.004872 * GEOFENCE_SCALE }, // West-Northwest (~300m)
-    { lat: CAMPUS_LAT + 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.002813 * GEOFENCE_SCALE }  // North-Northwest (~300m)
-];
 const DUTY_START_HOUR = 9;   // 9:00 AM
 const LATE_THRESHOLD_MINUTE = 20; // After 9:20 AM is late
 
@@ -130,8 +85,7 @@ const AttendancePanel = () => {
     const userRole = (user?.role || '').toString().toLowerCase().trim();
     const isAdmin = userRole === 'admin' || userRole === 'administrator';
 
-    const outsideCountRef = useRef(0);
-    const autoPunchOutInProgressRef = useRef(false);
+    const manualPunchInProgressRef = useRef(false);
     const [status, setStatus] = useState(null);
     const [location, setLocation] = useState(null);
     const [distance, setDistance] = useState(null);
@@ -146,14 +100,55 @@ const AttendancePanel = () => {
     const [sendingOtp, setSendingOtp] = useState(false);
     const [isLocating, setIsLocating] = useState(false);
 
+    const locationTimestampRef = useRef(0);
+
     const applyLocationFix = useCallback((position) => {
         const { latitude, longitude, accuracy } = position.coords;
+        locationTimestampRef.current = Date.now();
         setLocation({ lat: latitude, lng: longitude, accuracy: accuracy || 0 });
         const dist = getDistanceFromLatLonInMeters(latitude, longitude, CAMPUS_LAT, CAMPUS_LNG);
         setDistance(dist);
         setError('');
         setIsLocating(false);
     }, []);
+
+    const getFreshCoordinates = useCallback((highAccuracy = true) => {
+        return new Promise((resolve, reject) => {
+            if (!navigator.geolocation) {
+                reject(new Error('Geolocation is not supported by this browser.'));
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    applyLocationFix(pos);
+                    resolve({
+                        lat: pos.coords.latitude,
+                        lng: pos.coords.longitude,
+                        accuracy: pos.coords.accuracy || 0
+                    });
+                },
+                (err) => {
+                    if (highAccuracy && err.code !== 1) {
+                        navigator.geolocation.getCurrentPosition(
+                            (fallbackPos) => {
+                                applyLocationFix(fallbackPos);
+                                resolve({
+                                    lat: fallbackPos.coords.latitude,
+                                    lng: fallbackPos.coords.longitude,
+                                    accuracy: fallbackPos.coords.accuracy || 0
+                                });
+                            },
+                            (fallbackErr) => reject(fallbackErr),
+                            { enableHighAccuracy: false, timeout: 20000, maximumAge: 0 }
+                        );
+                        return;
+                    }
+                    reject(err);
+                },
+                { enableHighAccuracy: highAccuracy, timeout: highAccuracy ? 10000 : 20000, maximumAge: 0 }
+            );
+        });
+    }, [applyLocationFix]);
 
     const acquireLocation = useCallback((highAccuracy = true) => {
         if (!navigator.geolocation) {
@@ -170,7 +165,7 @@ const AttendancePanel = () => {
             (err) => {
                 console.warn(`[Geolocation] Attempt with highAccuracy=${highAccuracy} failed:`, err.message);
                 // If high-accuracy satellite GPS timed out or was unavailable, retry with network/Wi-Fi geolocation
-                if (highAccuracy) {
+                if (highAccuracy && err.code !== 1) {
                     console.log('[Geolocation] Retrying with standard network accuracy...');
                     acquireLocation(false);
                     return;
@@ -193,127 +188,92 @@ const AttendancePanel = () => {
             {
                 enableHighAccuracy: highAccuracy,
                 timeout: highAccuracy ? 10000 : 20000,
-                maximumAge: highAccuracy ? 10000 : 60000
+                maximumAge: 0
             }
         );
     }, [applyLocationFix]);
 
-    useEffect(() => {
-        if (isAdmin) return;
-        fetchStatus();
-        acquireLocation(true);
+    const applyAttendanceState = useCallback((record, punchedOutOverride = null, emitEvent = true, verifiedFix = null) => {
+        const hasPunchIn = Boolean(record);
+        const hasPunchOut = punchedOutOverride !== null
+            ? Boolean(punchedOutOverride)
+            : Boolean(record && (record.punch_out_time || record.punch_out_utc));
 
-        let watchId;
-        const startWatching = () => {
-            if (!navigator.geolocation) return;
+        setStatus({
+            punchedIn: hasPunchIn,
+            punchedOut: hasPunchOut,
+            record: record || null
+        });
 
-            watchId = navigator.geolocation.watchPosition(
-                (position) => {
-                    applyLocationFix(position);
-                },
-                (err) => {
-                    console.warn("[Geolocation] WatchPosition update warning:", err.message);
-                    if (err.code === 1) {
-                        setError('Location permission denied. Please allow location access in your browser.');
-                        setLocation(null);
-                        setDistance(null);
-                    }
-                },
-                { enableHighAccuracy: true, maximumAge: 15000, timeout: 25000 }
-            );
-        };
-
-        startWatching();
-
-        return () => {
-            if (watchId) navigator.geolocation.clearWatch(watchId);
-        };
-    }, [acquireLocation, applyLocationFix]);
-
-    const handleAutoPunchOut = useCallback(async () => {
-        if (loading || autoPunchOutInProgressRef.current) return;
-        autoPunchOutInProgressRef.current = true;
-        setLoading(true);
-        try {
-            console.log("[Auto-Punch-Out] Confirmed outside geofence. Recording automatic punch-out...");
-            if (location) {
-                const res = await api.post('/attendance/punch', {
-                    lat: location.lat,
-                    lng: location.lng,
-                    isAutoExit: true
-                });
-
-                // Update local status to reflect punched out
-                setStatus(prev => ({
-                    ...(prev || {}),
-                    punchedIn: true,
-                    punchedOut: true,
-                    record: res.data?.record || {
-                        ...(prev?.record || {}),
-                        punch_out_time: res.data?.time || new Date().toLocaleTimeString('en-US', { hour12: false })
-                    }
-                }));
-
-                // Notify background location tracker to pause tracking without ending session
-                window.dispatchEvent(new CustomEvent('punch-status-change', {
-                    detail: { punchedIn: false }
-                }));
-
-                setMsg("Campus boundary exit detected. Automatic Punch-Out has been recorded in SQLite. You remain securely logged in.");
-                setError('');
-            }
-        } catch (err) {
-            console.error("[Auto-Punch-Out] API call failed:", err);
-            // Refresh latest status to maintain synchronization
-            fetchStatus();
-        } finally {
-            setLoading(false);
-            // NEVER log out or clear session - user session remains completely active
+        if (emitEvent) {
+            window.dispatchEvent(new CustomEvent('punch-status-change', {
+                detail: {
+                    punchedIn: hasPunchIn && !hasPunchOut,
+                    punchedOut: hasPunchOut,
+                    ...(verifiedFix || {})
+                }
+            }));
         }
-    }, [loading, location]);
+    }, []);
 
-    useEffect(() => {
-        if (isAdmin || !location || !status || !status.punchedIn || status.punchedOut) {
-            outsideCountRef.current = 0;
-            autoPunchOutInProgressRef.current = false;
-            return;
-        }
-
-        const dist = getDistanceFromLatLonInMeters(location.lat, location.lng, CAMPUS_LAT, CAMPUS_LNG);
-        const isInsideGeo = isPointInPolygon(location.lat, location.lng, CAMPUS_GEOFENCE) || (dist !== null && Math.round(dist) <= GEOFENCE_RADIUS_METERS);
-        if (isInsideGeo) {
-            outsideCountRef.current = 0;
-            autoPunchOutInProgressRef.current = false;
-        } else {
-            // Anti-jitter: Ignore inaccurate or fluctuating GPS readings
-            if (location.accuracy && location.accuracy > 40) {
-                console.log("[Auto-Punch-Out] GPS accuracy loose (>40m), ignoring outside reading:", location.accuracy);
-                return;
-            }
-
-            outsideCountRef.current += 1;
-            console.log(`[Auto-Punch-Out] Consecutive confirmed outside readings: ${outsideCountRef.current}/3`);
-
-            if (outsideCountRef.current >= 3 && !autoPunchOutInProgressRef.current) {
-                console.log("[Auto-Punch-Out] 3 consecutive confirmed outside readings. Recording automatic punch-out without logout...");
-                handleAutoPunchOut();
-            }
-        }
-    }, [location, status, handleAutoPunchOut]);
-
-    const fetchStatus = async () => {
+    const fetchStatus = useCallback(async ({ emitEvent = true } = {}) => {
         try {
             const res = await api.get('/attendance/status');
-            setStatus(res.data);
-
-            const isPunched = res.data.punchedIn && !res.data.punchedOut;
-            window.dispatchEvent(new CustomEvent('punch-status-change', {
-                detail: { punchedIn: isPunched }
-            }));
+            const serverRecord = res.data?.record || null;
+            const serverPunchedOut = Boolean(
+                res.data?.punchedOut ||
+                (serverRecord && (serverRecord.punch_out_time || serverRecord.punch_out_utc))
+            );
+            applyAttendanceState(serverRecord, serverPunchedOut, emitEvent);
+            return { punchedIn: Boolean(serverRecord), punchedOut: serverPunchedOut, record: serverRecord };
         } catch (err) {
             console.error("Failed to fetch status", err);
+            return null;
         }
-    };
+    }, [applyAttendanceState]);
+
+    useEffect(() => {
+        if (isAdmin) return;
+        let active = true;
+        fetchStatus().then((st) => {
+            // Only request an initial GPS fix if shift is not already finalized (never keep continuous watchPosition open here)
+            if (active && (!st || !st.punchedOut)) {
+                acquireLocation(true);
+            }
+        });
+
+        const handleLiveTrackerFix = (e) => {
+            const d = e.detail;
+            if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lng)) return;
+            locationTimestampRef.current = d.timestamp || Date.now();
+            setLocation({ lat: d.lat, lng: d.lng, accuracy: d.accuracy || 0 });
+            setDistance(getDistanceFromLatLonInMeters(d.lat, d.lng, CAMPUS_LAT, CAMPUS_LNG));
+            setError('');
+            setIsLocating(false);
+        };
+
+        window.addEventListener('cle:live-location-fix', handleLiveTrackerFix);
+        return () => {
+            active = false;
+            window.removeEventListener('cle:live-location-fix', handleLiveTrackerFix);
+        };
+    }, [isAdmin, fetchStatus, acquireLocation]);
+
+    useEffect(() => {
+        const handlePunchStatusSync = (e) => {
+            const detail = e.detail || {};
+            if (detail.punchedOut && detail.record) {
+                applyAttendanceState(detail.record, true, false);
+                setMsg(detail.message || 'Campus boundary exit detected. Automatic Punch-Out recorded.');
+                setError('');
+                fetchStatus({ emitEvent: false });
+            } else if (detail.punchedOut) {
+                fetchStatus({ emitEvent: false });
+            }
+        };
+        window.addEventListener('punch-status-change', handlePunchStatusSync);
+        return () => window.removeEventListener('punch-status-change', handlePunchStatusSync);
+    }, [applyAttendanceState, fetchStatus]);
 
     const triggerManualLocation = () => {
         setError('');
@@ -322,23 +282,50 @@ const AttendancePanel = () => {
     };
 
     const handlePunch = async () => {
+        if (
+            loading ||
+            manualPunchInProgressRef.current ||
+            status?.punchedOut ||
+            status?.record?.punch_out_time ||
+            status?.record?.punch_out_utc
+        ) {
+            return;
+        }
         if (!location) {
             setError('Location not available. Please wait for GPS.');
             return;
         }
 
+        manualPunchInProgressRef.current = true;
         setLoading(true);
         setError('');
         setMsg('');
 
         try {
-            const res = await api.post('/attendance/punch', location);
+            const freshLoc = await getFreshCoordinates(true);
+            if (!status?.punchedIn && !isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
+                setError('Punch-in rejected: current fresh GPS reading is outside the campus boundary.');
+                return;
+            }
+            const res = await api.post('/attendance/punch', {
+                lat: freshLoc.lat,
+                lng: freshLoc.lng,
+                accuracy: freshLoc.accuracy
+            });
             setMsg(res.data.message);
-            fetchStatus();
+            if (res.data?.record) {
+                applyAttendanceState(res.data.record, null, true, freshLoc);
+            } else {
+                await fetchStatus();
+            }
         } catch (err) {
             console.error("Punch failed", err);
+            if (err.response?.status === 409 && err.response?.data?.record) {
+                applyAttendanceState(err.response.data.record, true);
+            }
             setError(err.response?.data?.error || 'Punch failed. Check your geofence status.');
         } finally {
+            manualPunchInProgressRef.current = false;
             setLoading(false);
         }
     };
@@ -361,6 +348,12 @@ const AttendancePanel = () => {
         setOtpInput('');
 
         try {
+            const freshLoc = await getFreshCoordinates(true);
+            if (!isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
+                setError('Cannot authorize Punch-In: fresh GPS reading is outside the campus circular geofence.');
+                setSendingOtp(false);
+                return;
+            }
             await api.post('/attendance/send-otp', { phone });
             setShowOtpModal(true);
         } catch (err) {
@@ -384,17 +377,28 @@ const AttendancePanel = () => {
         const phone = user?.phone;
 
         try {
+            const freshLoc = await getFreshCoordinates(true);
+            if (!isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
+                setOtpErrorText('Punch-In blocked: your current fresh GPS position is outside the campus circular geofence.');
+                setLoading(false);
+                return;
+            }
             const res = await api.post('/attendance/verify-otp', {
                 phone,
                 otp: otpInput,
-                lat: location.lat,
-                lng: location.lng
+                lat: freshLoc.lat,
+                lng: freshLoc.lng,
+                accuracy: freshLoc.accuracy
             });
 
             if (res.data.success) {
                 setMsg(res.data.message || 'Punched In successfully!');
                 setShowOtpModal(false);
-                fetchStatus();
+                if (res.data.punchRecord) {
+                    applyAttendanceState(res.data.punchRecord, false, true, freshLoc);
+                } else {
+                    fetchStatus();
+                }
             } else {
                 setOtpErrorText(res.data.error || 'Verification failed.');
             }
@@ -413,7 +417,7 @@ const AttendancePanel = () => {
         </div>
     );
 
-    const isInside = location !== null && (isPointInPolygon(location.lat, location.lng, CAMPUS_GEOFENCE) || (distance !== null && Math.round(distance) <= GEOFENCE_RADIUS_METERS));
+    const isInside = location !== null && isInsideCampusGeofence(location.lat, location.lng).isInside;
     const isNearby = distance !== null && Math.round(distance) <= PRIVACY_RADIUS_METERS;
 
     const getPunchStatus = () => {
@@ -542,11 +546,11 @@ const AttendancePanel = () => {
                             <div className="mt-4 p-3 bg-slate-100/70 rounded-xl border border-slate-200/60 text-xs font-medium text-slate-700 space-y-1">
                                 <p className="flex justify-between">
                                     <span className="text-slate-500">Punch-In:</span>
-                                    <strong className="text-slate-800">{status.record.punch_in_time || '—'}</strong>
+                                    <strong className="text-slate-800">{formatSavedPunchTimeIST(status.record, 'punch_in') || '—'}</strong>
                                 </p>
                                 <p className="flex justify-between">
                                     <span className="text-slate-500">Punch-Out:</span>
-                                    <strong className="text-slate-800">{status.record.punch_out_time || 'In Progress'}</strong>
+                                    <strong className="text-slate-800">{formatSavedPunchTimeIST(status.record, 'punch_out') || 'In Progress'}</strong>
                                 </p>
                             </div>
                         )}

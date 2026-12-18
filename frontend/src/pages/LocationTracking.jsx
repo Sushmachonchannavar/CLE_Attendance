@@ -1,23 +1,43 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import Layout from '../components/Layout';
-import AdminMapDashboard from '../components/AdminMapDashboard';
+import AdminMapDashboard, { getStaffTrailColor } from '../components/AdminMapDashboard';
 import api from '../utils/api';
-import { MapPin, ShieldAlert, CheckCircle, Clock, Search, AlertCircle, RefreshCw } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { getTodayDate } from '../utils/date';
+import { useAttendanceSync } from '../hooks/useAttendanceSync';
+import { getInstituteNameById } from '../utils/institutes';
+import { MapPin, ShieldAlert, CheckCircle, Clock, Search, AlertCircle, RefreshCw, Landmark, ArrowLeftRight, Calendar, Route } from 'lucide-react';
 
 const LocationTracking = () => {
+    const { user } = useAuth();
+    const userRole = user?.role?.toLowerCase();
+    const isPrincipal = userRole === 'hoi' || userRole === 'principal';
+    const activeInstituteName = isPrincipal
+        ? (user?.selectedInstitute?.name || getInstituteNameById(user?.instituteId))
+        : null;
+    const todayDate = getTodayDate();
+    const [selectedDate, setSelectedDate] = useState(todayDate);
+    const [viewFilter, setViewFilter] = useState('active'); // 'active' | 'completed' | 'all'
     const [employees, setEmployees] = useState([]);
+    const [completedEmployees, setCompletedEmployees] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
+    const [selectedTrailHistory, setSelectedTrailHistory] = useState(null);
     const [focusTrigger, setFocusTrigger] = useState(0);
 
-    const fetchLocations = async (showLoading = false) => {
+    const isHistorical = selectedDate !== todayDate;
+
+    const fetchLocations = useCallback(async (showLoading = false) => {
+        if (isPrincipal && !user?.instituteId) return;
         if (showLoading) setLoading(true);
         try {
-            const res = await api.get('/admin/employee-locations');
+            const res = await api.get(`/admin/employee-locations?date=${selectedDate}`);
             if (res.data.success) {
                 setEmployees(res.data.employees || []);
+                setCompletedEmployees(res.data.completedEmployees || []);
                 setError('');
             }
         } catch (err) {
@@ -26,17 +46,51 @@ const LocationTracking = () => {
         } finally {
             if (showLoading) setLoading(false);
         }
-    };
+    }, [isPrincipal, user?.instituteId, selectedDate]);
 
     useEffect(() => {
+        setEmployees([]);
+        setCompletedEmployees([]);
+        setSelectedEmployeeId(null);
+        setSelectedTrailHistory(null);
         fetchLocations(true);
-        // Poll every 10 seconds without full-page reloads
+
+        if (isHistorical) return undefined;
+        // Poll every 5 seconds on live today view without full-page reloads
         const interval = setInterval(() => {
             fetchLocations(false);
-        }, 10000);
+        }, 5000);
 
         return () => clearInterval(interval);
-    }, []);
+    }, [fetchLocations, isHistorical]);
+
+    useAttendanceSync({
+        enabled: Boolean(!isHistorical && user && (!isPrincipal || user.instituteId)),
+        onUpdate: () => {
+            fetchLocations(false);
+        }
+    });
+
+    // Fetch exact movement history trail from backend whenever an employee is selected
+    useEffect(() => {
+        if (!selectedEmployeeId) {
+            setSelectedTrailHistory(null);
+            return;
+        }
+        let cancelled = false;
+        api.get(`/admin/employee-locations/${selectedEmployeeId}/history?date=${selectedDate}`)
+            .then((res) => {
+                if (!cancelled && res.data?.success && Array.isArray(res.data.trail)) {
+                    setSelectedTrailHistory(res.data.trail);
+                }
+            })
+            .catch(() => {
+                // Keep embedded trail cleanly if individual history call fails
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedEmployeeId, selectedDate, employees]);
 
     // Helper to calculate relative time since timestamp
     const getRelativeTime = (timestampStr) => {
@@ -62,23 +116,38 @@ const LocationTracking = () => {
         return diffMs > 120000;
     };
 
+    // Determine base list for map/sidebar according to date & active/completed mode
+    const baseList = isHistorical
+        ? employees
+        : viewFilter === 'completed'
+            ? completedEmployees
+            : viewFilter === 'all'
+                ? [...employees, ...completedEmployees.filter(c => !employees.some(e => e.userId === c.userId))]
+                : employees;
+
     // Filter employees by search query
-    const filteredEmployees = employees.filter(emp =>
+    const filteredEmployees = baseList.filter(emp =>
         (emp.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (emp.employeeId || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
 
-    // Compute status counts
+    // Compute status counts (only inside & tracking count as live; outside/stopped separated clearly)
     const activeCount = employees.length;
     const insideCount = employees.filter(e => e.isInsideCampus).length;
-    const outsideCount = activeCount - insideCount;
+    const outsideStoppedEmployees = completedEmployees.filter(e => !e.isInsideCampus || e.trackingStatus === 'outside_stopped');
+    const outsideCount = outsideStoppedEmployees.length + (activeCount - insideCount);
 
     // Attach processed fields
     const processedEmployees = filteredEmployees.map(emp => ({
         ...emp,
         lastUpdatedText: getRelativeTime(emp.timestamp),
-        stale: isStale(emp.timestamp)
+        stale: emp.isTracking ? isStale(emp.timestamp) : false
     }));
+
+    const selectedEmployeeObj = processedEmployees.find(e => e.userId === selectedEmployeeId) || null;
+    const activeTrailPoints = selectedEmployeeObj
+        ? (selectedTrailHistory && selectedTrailHistory.length > 0 ? selectedTrailHistory : (selectedEmployeeObj.trail || []))
+        : [];
 
     const handleEmployeeClick = (emp) => {
         setSelectedEmployeeId(emp.userId);
@@ -89,17 +158,58 @@ const LocationTracking = () => {
         <Layout>
             {/* Header Banner */}
             <div className="mb-6 p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-blue-900 via-blue-800 to-slate-900 text-white shadow-xl shadow-blue-950/20 border border-blue-700/30 relative overflow-hidden">
-                <div className="relative z-10">
-                    <div className="flex items-center gap-2 mb-2">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
-                            <MapPin className="w-3.5 h-3.5" />
-                            Live Telemetry
-                        </span>
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
+                                <MapPin className="w-3.5 h-3.5" />
+                                Live Telemetry
+                            </span>
+                            {isPrincipal && activeInstituteName && (
+                                <span data-testid="tracking-active-institute" className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
+                                    <Landmark className="w-3.5 h-3.5" />
+                                    {activeInstituteName}
+                                </span>
+                            )}
+                        </div>
+                        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Employee Location Tracking</h2>
+                        <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
+                            Real-time geofence tracking and spatial monitoring of active campus personnel
+                        </p>
                     </div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Employee Location Tracking</h2>
-                    <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
-                        Real-time geofence tracking and spatial monitoring of active campus personnel
-                    </p>
+                    <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+                        <div className="flex items-center gap-1.5 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-2xl border border-white/15">
+                            <Calendar className="w-3.5 h-3.5 text-blue-200" />
+                            <input
+                                type="date"
+                                data-testid="tracking-date-picker"
+                                aria-label="Movement History Date"
+                                value={selectedDate}
+                                max={todayDate}
+                                onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                                className="bg-transparent text-white text-xs font-bold outline-none cursor-pointer [color-scheme:dark]"
+                            />
+                            {isHistorical && (
+                                <button
+                                    type="button"
+                                    data-testid="tracking-live-today-btn"
+                                    onClick={() => setSelectedDate(todayDate)}
+                                    className="ml-1 px-2 py-0.5 bg-emerald-500/30 hover:bg-emerald-500/40 text-emerald-100 rounded-lg text-[10px] font-bold cursor-pointer"
+                                >
+                                    Live Today
+                                </button>
+                            )}
+                        </div>
+                        {isPrincipal && (
+                            <Link
+                                to="/select-institute"
+                                className="px-3.5 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 rounded-2xl border border-cyan-300/30 text-cyan-100 text-xs font-bold flex items-center gap-2 transition-all"
+                            >
+                                <ArrowLeftRight className="w-4 h-4 text-cyan-300" />
+                                <span>Change Institute</span>
+                            </Link>
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -111,7 +221,7 @@ const LocationTracking = () => {
                     </div>
                     <div>
                         <h4 className="text-2xl font-black text-slate-800">{activeCount}</h4>
-                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Active Trackers</div>
+                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Live Inside Trackers</div>
                     </div>
                 </div>
 
@@ -121,19 +231,23 @@ const LocationTracking = () => {
                     </div>
                     <div>
                         <h4 className="text-2xl font-black text-slate-800">{insideCount}</h4>
-                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Inside Campus</div>
+                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Permitted Inside Campus</div>
                     </div>
                 </div>
 
-                <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-4">
+                <button
+                    type="button"
+                    onClick={() => !isHistorical && setViewFilter('completed')}
+                    className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 flex items-center gap-4 text-left hover:border-rose-300 transition-colors cursor-pointer"
+                >
                     <div className="p-3.5 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100">
                         <ShieldAlert className="w-6 h-6" />
                     </div>
                     <div>
                         <h4 className="text-2xl font-black text-slate-800">{outsideCount}</h4>
-                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Outside Campus</div>
+                        <div className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-0.5">Outside Campus / Stopped</div>
                     </div>
-                </div>
+                </button>
             </div>
 
             {error && (
@@ -162,6 +276,41 @@ const LocationTracking = () => {
                                 <RefreshCw className={`w-4 h-4 ${loading && employees.length > 0 ? 'animate-spin text-blue-600' : ''}`} />
                             </button>
                         </div>
+
+                        {/* Live Active vs Stopped / Outside toggle when on today */}
+                        {!isHistorical && (
+                            <>
+                                <div className="flex gap-1 bg-slate-100 p-1 rounded-xl mb-2.5 text-[11px] font-bold">
+                                    <button
+                                        type="button"
+                                        data-testid="tracking-filter-active"
+                                        onClick={() => setViewFilter('active')}
+                                        className={`flex-1 py-1.5 rounded-lg transition cursor-pointer ${viewFilter === 'active' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        Live Inside ({employees.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        data-testid="tracking-filter-completed"
+                                        onClick={() => setViewFilter('completed')}
+                                        className={`flex-1 py-1.5 rounded-lg transition cursor-pointer ${viewFilter === 'completed' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        Stopped / Last Known ({completedEmployees.length})
+                                    </button>
+                                </div>
+                                {viewFilter === 'active' && outsideStoppedEmployees.length > 0 && (
+                                    <button
+                                        type="button"
+                                        data-testid="tracking-outside-banner"
+                                        onClick={() => setViewFilter('completed')}
+                                        className="w-full mb-2.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100/80 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center justify-between transition-colors cursor-pointer"
+                                    >
+                                        <span>{outsideStoppedEmployees.length} Outside Campus • Tracking Stopped</span>
+                                        <span className="underline">View</span>
+                                    </button>
+                                )}
+                            </>
+                        )}
 
                         {/* Search Input */}
                         <div className="relative">
@@ -219,18 +368,24 @@ const LocationTracking = () => {
                                                 )}
                                             </div>
                                             <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                                                emp.isInsideCampus
-                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                    : 'bg-rose-50 text-rose-700 border-rose-200 animate-pulse'
+                                                !emp.isInsideCampus
+                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                    : emp.isTracking
+                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                        : 'bg-slate-100 text-slate-700 border-slate-200'
                                             }`}>
-                                                {emp.isInsideCampus ? 'Inside' : 'Outside'}
+                                                {!emp.isInsideCampus
+                                                    ? 'OUTSIDE CAMPUS'
+                                                    : emp.isTracking
+                                                        ? 'INSIDE CAMPUS'
+                                                        : 'TRACKING STOPPED'}
                                             </span>
                                         </div>
                                         <div className="flex justify-between items-center text-[11px] text-slate-500 font-mono mb-2">
                                             <span>ID: {emp.employeeId}</span>
                                             {emp.latitude && emp.longitude && (
                                                 <span className="text-[10px] text-slate-400">
-                                                    {parseFloat(emp.latitude).toFixed(4)}, {parseFloat(emp.longitude).toFixed(4)}
+                                                    {emp.isTracking && emp.isInsideCampus ? 'Live' : 'Last Known'}: {parseFloat(emp.latitude).toFixed(4)}, {parseFloat(emp.longitude).toFixed(4)}
                                                 </span>
                                             )}
                                         </div>
@@ -238,11 +393,21 @@ const LocationTracking = () => {
                                         <div className="flex justify-between items-center text-[10px] text-slate-400 font-medium pt-1 border-t border-slate-200/50">
                                             <div className="flex items-center gap-1">
                                                 <Clock className="w-3 h-3" />
-                                                <span className={emp.stale ? 'text-amber-600 font-bold' : 'text-slate-500'}>
-                                                    {emp.stale ? `Stale: ${emp.lastUpdatedText}` : emp.lastUpdatedText}
+                                                <span className={`font-semibold ${
+                                                    !emp.isTracking || !emp.isInsideCampus
+                                                        ? 'text-rose-600 font-bold'
+                                                        : emp.stale
+                                                            ? 'text-amber-600 font-bold'
+                                                            : 'text-emerald-700'
+                                                }`}>
+                                                    {emp.isTracking && emp.isInsideCampus
+                                                        ? (emp.stale ? `Stale: ${emp.lastUpdatedText}` : `Live: ${emp.lastUpdatedText}`)
+                                                        : `TRACKING STOPPED (${emp.lastUpdatedText})`}
                                                 </span>
                                             </div>
-                                            <span>In: {emp.punchInTime || 'N/A'}</span>
+                                            <span>
+                                                In: {emp.punchInTime || 'N/A'} • {emp.trailCount || 1} pts
+                                            </span>
                                         </div>
                                     </button>
                                 );
@@ -253,17 +418,23 @@ const LocationTracking = () => {
 
                 {/* Map Panel */}
                 <div className="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden h-[580px] flex flex-col">
-                    <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between text-xs font-bold text-slate-700">
+                    <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between text-xs font-bold text-slate-700 gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                            <span>Campus Area Geofence Monitor</span>
+                            <span className={`w-2.5 h-2.5 rounded-full ${isHistorical ? 'bg-amber-500' : 'bg-emerald-500 animate-ping'}`} />
+                            <span>
+                                {isHistorical
+                                    ? `Historical Route Playback • ${selectedDate}`
+                                    : 'Campus Area Geofence Monitor'}
+                            </span>
                         </div>
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold">
-                            {selectedEmployeeId ? 'Staff Focused • Click marker or card' : 'Select staff member to locate'}
+                        <span className="text-[10px] text-slate-500 uppercase font-semibold">
+                            {selectedEmployeeObj
+                                ? `Route Selected: ${selectedEmployeeObj.name} (${activeTrailPoints.length} points)`
+                                : 'All staff trails shown • Click marker or name to isolate route'}
                         </span>
                     </div>
                     <div className="flex-1 relative">
-                        {loading && employees.length === 0 ? (
+                        {loading && baseList.length === 0 ? (
                             <div className="absolute inset-0 flex items-center justify-center bg-slate-50 z-10">
                                 <div className="animate-spin rounded-full h-8 w-8 border-3 border-blue-600 border-t-transparent" />
                             </div>
@@ -271,9 +442,14 @@ const LocationTracking = () => {
                             <AdminMapDashboard
                                 staffList={processedEmployees}
                                 selectedEmployeeId={selectedEmployeeId}
+                                selectedTrailOverride={selectedTrailHistory}
                                 onSelectEmployee={(userId) => {
                                     setSelectedEmployeeId(userId);
                                     setFocusTrigger(prev => prev + 1);
+                                }}
+                                onClearSelection={() => {
+                                    setSelectedEmployeeId(null);
+                                    setSelectedTrailHistory(null);
                                 }}
                                 focusTrigger={focusTrigger}
                             />
@@ -281,6 +457,55 @@ const LocationTracking = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Selected Staff Movement History Timeline */}
+            {selectedEmployeeObj && (
+                <div data-testid="selected-staff-movement-history" className="mt-6 bg-white p-5 sm:p-6 rounded-3xl shadow-sm border border-slate-200/80">
+                    <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                        <div className="flex items-center gap-2.5">
+                            <span
+                                className="w-3.5 h-3.5 rounded-full inline-block"
+                                style={{ backgroundColor: getStaffTrailColor(selectedEmployeeObj.userId) }}
+                            />
+                            <h4 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                                <Route className="w-4 h-4 text-blue-600" />
+                                Movement History: {selectedEmployeeObj.name} ({selectedDate})
+                            </h4>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSelectedEmployeeId(null);
+                                setSelectedTrailHistory(null);
+                            }}
+                            className="text-xs font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                        >
+                            Show All Staff Routes
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        {activeTrailPoints.map((pt, idx) => (
+                            <div key={`${pt.timestamp}-${idx}`} className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
+                                <div className="flex items-center justify-between mb-1">
+                                    <span className="font-extrabold uppercase text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                                        {pt.pointType === 'punch_in' ? 'Punch In' : pt.pointType === 'punch_out' ? 'Punch Out' : pt.pointType === 'resume' ? 'Resumed' : `Move #${idx + 1}`}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-slate-600">
+                                        {pt.timestamp ? new Date(pt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
+                                    </span>
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-800 font-bold">
+                                    {Number(pt.lat).toFixed(5)}, {Number(pt.lng).toFixed(5)}
+                                </div>
+                                <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-between">
+                                    <span>{pt.isInsideCampus ? 'Inside Campus' : 'Outside Campus'}</span>
+                                    {pt.accuracy != null && <span>±{Math.round(pt.accuracy)}m</span>}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
         </Layout>
     );
 };

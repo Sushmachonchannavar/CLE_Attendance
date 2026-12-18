@@ -24,7 +24,7 @@ const jwt = require(path.resolve(__dirname, '../backend/node_modules/jsonwebtoke
 
 function makeToken(user) {
     return jwt.sign(
-        { id: user.id, role: user.role, name: user.name, phone: user.phone },
+        { id: user.id, role: user.role, name: user.name, phone: user.phone, instituteId: user.instituteId || null },
         process.env.JWT_SECRET,
         { expiresIn: '2h' }
     );
@@ -142,8 +142,8 @@ async function runTests() {
     // Seed isolated test users (Staff1, Staff2, Principal, Admin) using unique phones
     const uniq = Date.now();
     const insertUser = db.prepare(`
-        INSERT INTO users (name, phone, role, department, employee_id, status)
-        VALUES (?, ?, ?, ?, ?, 'active')
+        INSERT INTO users (name, phone, role, department, employee_id, college, institute_id, status)
+        VALUES (?, ?, ?, ?, ?, 'CLE Society''s Degree College, Chikodi', 1, 'active')
     `);
 
     const staff1Id = Number(insertUser.run('DocTest Staff One', `90001${String(uniq).slice(-5)}`, 'staff', 'Computer Science', `EMP-D1-${uniq}`).lastInsertRowid);
@@ -152,9 +152,9 @@ async function runTests() {
     const adminId = Number(insertUser.run('DocTest Admin', `90004${String(uniq).slice(-5)}`, 'admin', 'Administration', `EMP-AD-${uniq}`).lastInsertRowid);
     createdUserIds.push(staff1Id, staff2Id, principalId, adminId);
 
-    const staff1User = { id: staff1Id, role: 'staff', name: 'DocTest Staff One', phone: `90001${String(uniq).slice(-5)}` };
-    const staff2User = { id: staff2Id, role: 'staff', name: 'DocTest Staff Two', phone: `90002${String(uniq).slice(-5)}` };
-    const principalUser = { id: principalId, role: 'hoi', name: 'DocTest Principal', phone: `90003${String(uniq).slice(-5)}` };
+    const staff1User = { id: staff1Id, role: 'staff', name: 'DocTest Staff One', phone: `90001${String(uniq).slice(-5)}`, instituteId: 1 };
+    const staff2User = { id: staff2Id, role: 'staff', name: 'DocTest Staff Two', phone: `90002${String(uniq).slice(-5)}`, instituteId: 1 };
+    const principalUser = { id: principalId, role: 'hoi', name: 'DocTest Principal', phone: `90003${String(uniq).slice(-5)}`, instituteId: 1 };
     const adminUser = { id: adminId, role: 'admin', name: 'DocTest Admin', phone: `90004${String(uniq).slice(-5)}` };
 
     const staff1Token = makeToken(staff1User);
@@ -422,7 +422,8 @@ async function runTests() {
             await staffUi.page.waitForSelector('button:has-text("Apply OD")', { timeout: 10000 });
             await staffUi.page.locator('button:has-text("Apply OD")').click();
             const uiDate = `${futureYear}-05-20`;
-            await staffUi.page.locator('#od_date').fill(uiDate);
+            await staffUi.page.locator('#od_start_date').fill(uiDate);
+            await staffUi.page.locator('#od_end_date').fill(uiDate);
             await staffUi.page.locator('#od_place').fill('NITK Surathkal');
             await staffUi.page.locator('#od_purpose').fill('UI E2E PNG Upload Verification');
             await staffUi.page.locator('#file-upload').setInputFiles({

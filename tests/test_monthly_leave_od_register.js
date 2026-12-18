@@ -154,7 +154,7 @@ function invokeController(fn, req) {
 
     // Principal must NOT see Principal's own leave
     const principalMarch = (await invokeController(reportController.getMonthlyLeaveODRegister, {
-      user: principal, query: { month: '3', year: '2027' }
+      user: { ...principal, instituteId: 1 }, query: { month: '3', year: '2027' }
     })).body;
     assert(!principalMarch.pending.some(i => i.uid === `leave-${principalLeaveId}`), 'Principal must not see own Principal leave');
     assert(principalMarch.approved.some(i => i.uid === `leave-${leaveApprovedId}`), 'Principal must see approved staff leave');
@@ -196,7 +196,7 @@ function invokeController(fn, req) {
     try {
       for (const roleUser of [
         { id: admin.id, name: admin.name, phone: admin.phone, role: 'admin' },
-        { id: principal.id, name: principal.name, phone: principal.phone, role: 'hoi' }
+        { id: principal.id, name: principal.name, phone: principal.phone, role: 'hoi', instituteId: 1 }
       ]) {
         const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
         const page = await context.newPage();

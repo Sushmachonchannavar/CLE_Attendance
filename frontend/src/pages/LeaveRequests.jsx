@@ -1,19 +1,25 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import Layout from '../components/Layout';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
-import { Calendar, CheckCircle, XCircle, Trash2, Clock, User, Filter, AlertCircle } from 'lucide-react';
+import { getInstituteNameById } from '../utils/institutes';
+import { Calendar, CheckCircle, XCircle, Trash2, Clock, User, Filter, AlertCircle, Landmark, ArrowLeftRight } from 'lucide-react';
 
 const LeaveRequests = () => {
     const { user } = useAuth();
     const userRole = user?.role?.toLowerCase();
     const isPrincipal = userRole === 'hoi' || userRole === 'principal';
+    const activeInstituteName = isPrincipal
+        ? (user?.selectedInstitute?.name || getInstituteNameById(user?.instituteId))
+        : null;
     const [leaves, setLeaves] = useState([]);
     const [loading, setLoading] = useState(false);
     const [activeRoleFilter, setActiveRoleFilter] = useState('STAFF');
     const [actionLoading, setActionLoading] = useState({});
 
     const fetchLeaves = useCallback(async () => {
+        if (isPrincipal && !user?.instituteId) return;
         setLoading(true);
         try {
             const res = await api.get(`/requests/leaves/all?role=${activeRoleFilter}`);
@@ -24,7 +30,7 @@ const LeaveRequests = () => {
         } finally {
             setLoading(false);
         }
-    }, [activeRoleFilter]);
+    }, [activeRoleFilter, isPrincipal, user?.instituteId]);
 
     useEffect(() => {
         fetchLeaves();
@@ -93,19 +99,36 @@ const LeaveRequests = () => {
         <Layout>
             {/* Header Banner */}
             <div className="mb-6 p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-blue-900 via-blue-800 to-slate-900 text-white shadow-xl shadow-blue-950/20 border border-blue-700/30 relative overflow-hidden">
-                <div className="relative z-10">
-                    <div className="flex items-center gap-2 mb-2">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
-                            <Calendar className="w-3.5 h-3.5" />
-                            {isPrincipal ? 'Staff Leave Authorization' : 'Administrative Authorization'}
-                        </span>
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
+                                <Calendar className="w-3.5 h-3.5" />
+                                {isPrincipal ? 'Staff Leave Authorization' : 'Administrative Authorization'}
+                            </span>
+                            {isPrincipal && activeInstituteName && (
+                                <span data-testid="leaves-active-institute" className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
+                                    <Landmark className="w-3.5 h-3.5" />
+                                    {activeInstituteName}
+                                </span>
+                            )}
+                        </div>
+                        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                            {isPrincipal ? 'Staff Leave Requests' : 'Leave Approval Management'}
+                        </h2>
+                        <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
+                            {isPrincipal ? 'Review and authorize faculty and staff leave applications' : 'Review, authorize, reject, or archive institutional leave requests'}
+                        </p>
                     </div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                        {isPrincipal ? 'Staff Leave Requests' : 'Leave Approval Management'}
-                    </h2>
-                    <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
-                        {isPrincipal ? 'Review and authorize faculty and staff leave applications' : 'Review, authorize, reject, or archive institutional leave requests'}
-                    </p>
+                    {isPrincipal && (
+                        <Link
+                            to="/select-institute"
+                            className="self-start sm:self-auto px-3.5 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 rounded-2xl border border-cyan-300/30 text-cyan-100 text-xs font-bold flex items-center gap-2 transition-all"
+                        >
+                            <ArrowLeftRight className="w-4 h-4 text-cyan-300" />
+                            <span>Change Institute</span>
+                        </Link>
+                    )}
                 </div>
             </div>
 

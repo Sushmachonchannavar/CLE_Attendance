@@ -1,19 +1,35 @@
 const db = require('../database');
 const ExcelJS = require('exceljs');
-const { getKolkataDate, isValidDateString } = require('../utils/time');
+const { getKolkataDate, isValidDateString, calculateWorkingHours, resolveSavedPunchTimeDisplay, formatDateToKolkataYMD } = require('../utils/time');
 const { computeMonthlyStaffSummary, computeMonthlyLeaveODRegister } = require('../utils/calendar');
+const { resolveInstituteScope, buildInstituteUserCondition } = require('../utils/institutes');
+
+function getScopedUserSql(scope, alias = 'u') {
+    if (!scope || !scope.isScoped) {
+        return { sql: '', params: [] };
+    }
+    const filter = buildInstituteUserCondition(alias, scope.instituteId);
+    return { sql: ` AND ${filter.clause}`, params: filter.params };
+}
 
 exports.getStaffCount = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const countRow = db.prepare(`
             SELECT COUNT(*) AS count 
-            FROM users 
-            WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-        `).get();
+            FROM users u
+            WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}
+        `).get(...inst.params);
         const totalStaff = countRow ? countRow.count : 0;
 
         return res.json({
             success: true,
+            institute: scope.institute,
             totalStaff,
             count: totalStaff
         });
@@ -25,15 +41,22 @@ exports.getStaffCount = (req, res) => {
 
 exports.getStaffList = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const staffList = db.prepare(`
-            SELECT id, name, phone, college, department, designation, employee_id, role, status, created_at 
-            FROM users 
-            WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-            ORDER BY id ASC
-        `).all();
+            SELECT u.id, u.name, u.phone, u.college, u.institute_id, u.department, u.designation, u.employment_type, u.employee_id, u.role, u.status, u.created_at 
+            FROM users u
+            WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}
+            ORDER BY u.id ASC
+        `).all(...inst.params);
 
         return res.json({
             success: true,
+            institute: scope.institute,
             totalStaff: staffList.length,
             count: staffList.length,
             staff: staffList
@@ -46,23 +69,34 @@ exports.getStaffList = (req, res) => {
 
 exports.getDailyReport = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const { date } = req.query; // YYYY-MM-DD
-        const queryDate = isValidDateString(date) ? date : getKolkataDate(new Date());
+        const reportNow = new Date();
+        const todayStr = getKolkataDate(reportNow);
+        const queryDate = isValidDateString(date) ? date : todayStr;
+        const isFutureDate = queryDate > todayStr;
+        const [qy, qm, qd] = queryDate.split('-').map(Number);
+        const isSunday = new Date(Date.UTC(qy, qm - 1, qd)).getUTCDay() === 0;
 
         // Calculate counts directly from permanent SQLite database
         const totalStaffRow = db.prepare(`
             SELECT COUNT(*) AS count 
-            FROM users 
-            WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-        `).get();
+            FROM users u
+            WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}
+        `).get(...inst.params);
         const totalStaff = totalStaffRow ? totalStaffRow.count : 0;
 
         const presentRow = db.prepare(`
             SELECT COUNT(DISTINCT a.user_id) AS count 
             FROM attendance a
             JOIN users u ON a.user_id = u.id
-            WHERE a.date = ? AND LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')
-        `).get(queryDate);
+            WHERE a.date = ? AND LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}
+        `).get(queryDate, ...inst.params);
         const presentCount = presentRow ? presentRow.count : 0;
 
         const lateRow = db.prepare(`
@@ -70,8 +104,8 @@ exports.getDailyReport = (req, res) => {
             FROM attendance a
             JOIN users u ON a.user_id = u.id
             WHERE a.date = ? AND LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')
-              AND (a.is_late = 1 OR LOWER(a.status) = 'late')
-        `).get(queryDate);
+              AND (a.is_late = 1 OR LOWER(a.status) = 'late')${inst.sql}
+        `).get(queryDate, ...inst.params);
         const lateCount = lateRow ? lateRow.count : 0;
         const onTimeCount = Math.max(0, presentCount - lateCount);
 
@@ -82,30 +116,30 @@ exports.getDailyReport = (req, res) => {
             WHERE ? BETWEEN l.start_date AND l.end_date 
               AND l.status = 'approved' 
               AND LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')
-              AND l.user_id NOT IN (SELECT user_id FROM attendance WHERE date = ?)
-        `).get(queryDate, queryDate);
+              AND l.user_id NOT IN (SELECT user_id FROM attendance WHERE date = ?)${inst.sql}
+        `).get(queryDate, queryDate, ...inst.params);
         const leaveCount = leaveRow ? leaveRow.count : 0;
 
         const odRow = db.prepare(`
             SELECT COUNT(DISTINCT o.user_id) AS count 
             FROM od_requests o
             JOIN users u ON o.user_id = u.id
-            WHERE o.date = ? 
+            WHERE ? BETWEEN COALESCE(o.start_date, o.date) AND COALESCE(o.end_date, o.date)
               AND o.status = 'approved' 
               AND LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')
-              AND o.user_id NOT IN (SELECT user_id FROM attendance WHERE date = ?)
-        `).get(queryDate, queryDate);
+              AND o.user_id NOT IN (SELECT user_id FROM attendance WHERE date = ?)${inst.sql}
+        `).get(queryDate, queryDate, ...inst.params);
         const odCount = odRow ? odRow.count : 0;
 
-        const absentCount = Math.max(0, totalStaff - presentCount - leaveCount - odCount);
+        const absentCount = isFutureDate ? 0 : Math.max(0, totalStaff - presentCount - leaveCount - odCount);
 
-        // Get all active/approved staff users
+        // Get all active/approved staff users scoped to institute (if Principal)
         const users = db.prepare(`
-            SELECT id, name, phone, college, department, designation, employee_id, role, status, created_at 
-            FROM users 
-            WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-            ORDER BY id ASC
-        `).all();
+            SELECT u.id, u.name, u.phone, u.college, u.institute_id, u.department, u.designation, u.employment_type, u.employee_id, u.role, u.status, u.created_at 
+            FROM users u
+            WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}
+            ORDER BY u.id ASC
+        `).all(...inst.params);
 
         const report = users.map(user => {
             // Check latest attendance record for this specific date
@@ -115,11 +149,11 @@ exports.getDailyReport = (req, res) => {
             const leave = db.prepare('SELECT * FROM leaves WHERE user_id = ? AND ? BETWEEN start_date AND end_date AND status = ?')
                 .get(user.id, queryDate, 'approved');
 
-            // Check approved OD for this date
-            const od = db.prepare('SELECT * FROM od_requests WHERE user_id = ? AND date = ? AND status = ?')
+            // Check approved OD covering this date
+            const od = db.prepare('SELECT * FROM od_requests WHERE user_id = ? AND ? BETWEEN COALESCE(start_date, date) AND COALESCE(end_date, date) AND status = ?')
                 .get(user.id, queryDate, 'approved');
 
-            let status = 'absent';
+            let status = isFutureDate ? 'upcoming' : 'absent';
             if (attendance) {
                 const s = attendance.status ? attendance.status.toLowerCase() : null;
                 status = (s && s !== 'absent') ? s : (attendance.is_late ? 'late' : 'present');
@@ -137,11 +171,37 @@ exports.getDailyReport = (req, res) => {
                 }
             }
 
+            let workingInfo = {
+                totalWorkingHours: '-',
+                punchInUtc: null,
+                punchOutUtc: null,
+                isOnDuty: false
+            };
+
+            if (attendance && status !== 'absent') {
+                workingInfo = calculateWorkingHours(attendance, reportNow);
+            }
+
+            const isSundayDuty = Boolean(isSunday && !isFutureDate && attendance && status !== 'absent');
+
             return {
                 ...user,
                 status,
-                punch_in: attendance?.punch_in_time || '-',
-                punch_out: attendance?.punch_out_time || '-',
+                is_sunday_duty: isSundayDuty,
+                punch_in: resolveSavedPunchTimeDisplay({
+                    utcTimestamp: attendance?.punch_in_utc,
+                    timeString: attendance?.punch_in_time,
+                    fallback: '-'
+                }),
+                punch_out: resolveSavedPunchTimeDisplay({
+                    utcTimestamp: attendance?.punch_out_utc,
+                    timeString: attendance?.punch_out_time,
+                    fallback: '-'
+                }),
+                punch_in_utc: workingInfo.punchInUtc,
+                punch_out_utc: workingInfo.punchOutUtc,
+                is_on_duty: workingInfo.isOnDuty,
+                total_working_hours: workingInfo.totalWorkingHours,
                 location: locationStr,
                 leave_reason: leave?.reason || '-',
                 od_purpose: od?.purpose || '-'
@@ -150,6 +210,10 @@ exports.getDailyReport = (req, res) => {
 
         res.json({
             date: queryDate,
+            is_future: isFutureDate,
+            is_sunday: isSunday,
+            institute: scope.institute,
+            server_time_utc: reportNow.toISOString(),
             summary: {
                 totalStaff,
                 present: presentCount,
@@ -169,6 +233,12 @@ exports.getDailyReport = (req, res) => {
 
 exports.getMonthlyReport = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const { month, year } = req.query;
         const m = parseInt(month, 10);
         const y = parseInt(year, 10);
@@ -182,12 +252,12 @@ exports.getMonthlyReport = (req, res) => {
         const endDate = `${y}-${m.toString().padStart(2, '0')}-${lastDay.toString().padStart(2, '0')}`;
 
         const attendance = db.prepare(`
-            SELECT a.*, u.name 
+            SELECT a.*, u.name, u.college, u.institute_id 
             FROM attendance a
             JOIN users u ON a.user_id = u.id
-            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?
+            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?${inst.sql}
             ORDER BY date ASC
-        `).all(startDate, endDate);
+        `).all(startDate, endDate, ...inst.params);
 
         res.json(attendance);
     } catch (err) {
@@ -198,6 +268,12 @@ exports.getMonthlyReport = (req, res) => {
 
 exports.getMonthlySummary = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const { month, year } = req.query;
         const m = parseInt(month, 10);
         const y = parseInt(year, 10);
@@ -206,19 +282,20 @@ exports.getMonthlySummary = (req, res) => {
             return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
         }
 
-        const summary = computeMonthlyStaffSummary(y, m, db);
+        const summary = computeMonthlyStaffSummary(y, m, db, new Date(), { instituteId: scope.instituteId });
 
         const dailyRecords = db.prepare(`
-            SELECT a.*, u.name 
+            SELECT a.*, u.name, u.college, u.institute_id 
             FROM attendance a
             JOIN users u ON a.user_id = u.id
-            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?
+            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?${inst.sql}
             ORDER BY date ASC
-        `).all(summary.startDate, summary.endDate);
+        `).all(summary.startDate, summary.endDate, ...inst.params);
 
         res.json({
             month: summary.month,
             year: summary.year,
+            institute: scope.institute,
             daysInMonth: summary.daysInMonth,
             totalWorkingDays: summary.totalWorkingDays,
             sundaysCount: summary.sundaysCount,
@@ -235,6 +312,12 @@ exports.getMonthlySummary = (req, res) => {
 
 exports.downloadMonthlyReport = async (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
         const { month, year } = req.query;
         const m = parseInt(month, 10);
         const y = parseInt(year, 10);
@@ -243,23 +326,24 @@ exports.downloadMonthlyReport = async (req, res) => {
             return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
         }
 
-        const summary = computeMonthlyStaffSummary(y, m, db);
+        const summary = computeMonthlyStaffSummary(y, m, db, new Date(), { instituteId: scope.instituteId });
 
         const attendance = db.prepare(`
             SELECT a.*, u.name 
             FROM attendance a
             JOIN users u ON a.user_id = u.id
-            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?
+            WHERE LOWER(u.role) = 'staff' AND date BETWEEN ? AND ?${inst.sql}
             ORDER BY date ASC
-        `).all(summary.startDate, summary.endDate);
+        `).all(summary.startDate, summary.endDate, ...inst.params);
 
         const workbook = new ExcelJS.Workbook();
 
         // Sheet 1: Monthly Working Days & Attendance Summary
         const summarySheet = workbook.addWorksheet('Monthly Summary');
         const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+        const instPrefix = scope.institute ? `${scope.institute.name}` : 'CLE Society';
 
-        summarySheet.addRow([`CLE Society - Monthly Attendance Summary (${monthLabel} ${y})`]);
+        summarySheet.addRow([`${instPrefix} - Monthly Attendance Summary (${monthLabel} ${y})`]);
         summarySheet.addRow(['Total Working Days', summary.totalWorkingDays, 'Calendar Days', summary.daysInMonth]);
         summarySheet.addRow(['Sundays Excluded', summary.sundaysCount, 'Government/College Holidays Excluded', summary.holidaysCount]);
 
@@ -276,7 +360,8 @@ exports.downloadMonthlyReport = async (req, res) => {
             'Staff Member',
             'Total Working Days',
             'Actual Present Days',
-            'Absent Days'
+            'Absent Days',
+            'Sunday Duty Count'
         ]);
         headerRow.font = { bold: true };
 
@@ -284,7 +369,8 @@ exports.downloadMonthlyReport = async (req, res) => {
             { width: 28 },
             { width: 20 },
             { width: 20 },
-            { width: 16 }
+            { width: 16 },
+            { width: 20 }
         ];
 
         summary.staffSummary.forEach(staff => {
@@ -292,7 +378,8 @@ exports.downloadMonthlyReport = async (req, res) => {
                 staff.name,
                 staff.totalWorkingDays,
                 staff.actualPresentDays,
-                staff.absentDays
+                staff.absentDays,
+                staff.sundayDutyCount ?? 0
             ]);
         });
 
@@ -330,6 +417,11 @@ exports.downloadMonthlyReport = async (req, res) => {
 
 exports.getMonthlyLeaveODRegister = (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+
         const { month, year } = req.query;
         const m = parseInt(month, 10);
         const y = parseInt(year, 10);
@@ -338,8 +430,9 @@ exports.getMonthlyLeaveODRegister = (req, res) => {
             return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
         }
 
-        const register = computeMonthlyLeaveODRegister(y, m, db, req.user || {});
-        res.json(register);
+        const scopedUser = { ...(req.user || {}), instituteId: scope.instituteId };
+        const register = computeMonthlyLeaveODRegister(y, m, db, scopedUser);
+        res.json({ ...register, institute: scope.institute });
     } catch (err) {
         console.error('Error generating monthly leave/OD register:', err.message || err);
         res.status(500).json({ error: 'Failed to generate monthly leave and OD register.' });
@@ -348,6 +441,11 @@ exports.getMonthlyLeaveODRegister = (req, res) => {
 
 exports.downloadMonthlyLeaveODRegister = async (req, res) => {
     try {
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+
         const { month, year } = req.query;
         const m = parseInt(month, 10);
         const y = parseInt(year, 10);
@@ -356,13 +454,15 @@ exports.downloadMonthlyLeaveODRegister = async (req, res) => {
             return res.status(400).json({ error: 'Valid Month (1-12) and Year (YYYY) required' });
         }
 
-        const register = computeMonthlyLeaveODRegister(y, m, db, req.user || {});
+        const scopedUser = { ...(req.user || {}), instituteId: scope.instituteId };
+        const register = computeMonthlyLeaveODRegister(y, m, db, scopedUser);
         const workbook = new ExcelJS.Workbook();
         const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+        const instPrefix = scope.institute ? `${scope.institute.name}` : 'CLE Society';
 
         // Sheet 1: Per-Staff Leave & OD Days Summary
         const summarySheet = workbook.addWorksheet('Staff Summary');
-        summarySheet.addRow([`CLE Society - Monthly Leave & OD Register (${monthLabel} ${y})`]);
+        summarySheet.addRow([`${instPrefix} - Monthly Leave & OD Register (${monthLabel} ${y})`]);
         summarySheet.addRow([
             'Pending Applications', register.counts.pending,
             'Approved Applications', register.counts.approved,
@@ -437,7 +537,7 @@ exports.downloadMonthlyLeaveODRegister = async (req, res) => {
                     item.department,
                     item.categoryLabel,
                     item.typeOrPlace,
-                    item.applicationDate ? String(item.applicationDate).split('T')[0] : '—',
+                    formatDateToKolkataYMD(item.applicationDate, '—'),
                     item.startDate,
                     item.endDate,
                     item.durationDays,
@@ -449,7 +549,7 @@ exports.downloadMonthlyLeaveODRegister = async (req, res) => {
                 if (includeReviewer) {
                     rowVals.push(
                         item.reviewerName || '—',
-                        item.decisionTime ? String(item.decisionTime).split('T')[0] : '—',
+                        formatDateToKolkataYMD(item.decisionTime, '—'),
                         item.decisionReason || '—'
                     );
                 }
@@ -492,16 +592,30 @@ exports.downloadDatabaseBackup = async (req, res) => {
 
 exports.getDatabaseHealth = (req, res) => {
     try {
-        const fs = require('fs');
-        const totalStaff = db.prepare("SELECT COUNT(*) AS count FROM users WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')").get()?.count || 0;
-        const totalAttendance = db.prepare("SELECT COUNT(*) AS count FROM attendance").get()?.count || 0;
-        const totalLeaves = db.prepare("SELECT COUNT(*) AS count FROM leaves").get()?.count || 0;
-        const totalODs = db.prepare("SELECT COUNT(*) AS count FROM od_requests").get()?.count || 0;
-        const totalUsers = db.prepare("SELECT COUNT(*) AS count FROM users").get()?.count || 0;
+        const scope = resolveInstituteScope(db, req.user);
+        if (!scope.authorized) {
+            return res.status(scope.status).json({ error: scope.error, code: scope.code });
+        }
+        const inst = getScopedUserSql(scope, 'u');
+
+        const totalStaff = db.prepare(`SELECT COUNT(*) AS count FROM users u WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${inst.sql}`).get(...inst.params)?.count || 0;
+        const totalAttendance = scope.isScoped
+            ? (db.prepare(`SELECT COUNT(*) AS count FROM attendance a JOIN users u ON a.user_id = u.id WHERE LOWER(u.role) = 'staff'${inst.sql}`).get(...inst.params)?.count || 0)
+            : (db.prepare("SELECT COUNT(*) AS count FROM attendance").get()?.count || 0);
+        const totalLeaves = scope.isScoped
+            ? (db.prepare(`SELECT COUNT(*) AS count FROM leaves l JOIN users u ON l.user_id = u.id WHERE UPPER(COALESCE(l.role, 'STAFF')) = 'STAFF'${inst.sql}`).get(...inst.params)?.count || 0)
+            : (db.prepare("SELECT COUNT(*) AS count FROM leaves").get()?.count || 0);
+        const totalODs = scope.isScoped
+            ? (db.prepare(`SELECT COUNT(*) AS count FROM od_requests o JOIN users u ON o.user_id = u.id WHERE UPPER(COALESCE(o.role, 'STAFF')) = 'STAFF'${inst.sql}`).get(...inst.params)?.count || 0)
+            : (db.prepare("SELECT COUNT(*) AS count FROM od_requests").get()?.count || 0);
+        const totalUsers = scope.isScoped
+            ? totalStaff
+            : (db.prepare("SELECT COUNT(*) AS count FROM users").get()?.count || 0);
         const totalSessions = db.prepare("SELECT COUNT(*) AS count FROM user_sessions WHERE is_revoked = 0").get()?.count || 0;
 
         res.json({
             status: 'healthy',
+            institute: scope.institute,
             totalStaff,
             totalAttendance,
             totalLeaves,

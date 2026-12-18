@@ -4,6 +4,7 @@
  */
 
 const { getKolkataDate } = require('./time');
+const { buildInstituteUserCondition } = require('./institutes');
 
 const FIXED_ANNUAL_HOLIDAYS = [
     { mmdd: '01-26', name: 'Republic Day', type: 'government' },
@@ -64,6 +65,7 @@ function getMonthlyWorkingDaysInfo(year, month, db) {
     let sundaysCount = 0;
     let holidaysCount = 0;
     const workingDates = [];
+    const sundayDates = [];
     const holidays = [];
 
     for (let day = 1; day <= daysInMonth; day++) {
@@ -74,6 +76,7 @@ function getMonthlyWorkingDaysInfo(year, month, db) {
 
         if (isSunday) {
             sundaysCount++;
+            sundayDates.push(dateStr);
             if (holiday) {
                 holidays.push({ ...holiday, onSunday: true });
             }
@@ -99,7 +102,8 @@ function getMonthlyWorkingDaysInfo(year, month, db) {
         sundaysCount,
         holidaysCount,
         holidays,
-        workingDates
+        workingDates,
+        sundayDates
     };
 }
 
@@ -110,48 +114,72 @@ function getMonthlyWorkingDaysInfo(year, month, db) {
  * - Absent Days (ONLY completed past working days strictly before todayStr without
  *   attendance, approved Leave, or approved OD; never counts today or future dates)
  */
-function computeMonthlyStaffSummary(year, month, db, referenceDate = new Date()) {
+function computeMonthlyStaffSummary(year, month, db, referenceDate = new Date(), options = {}) {
     const calendarInfo = getMonthlyWorkingDaysInfo(year, month, db);
-    const { startDate, endDate, totalWorkingDays, workingDates } = calendarInfo;
+    const { startDate, endDate, totalWorkingDays, workingDates, sundayDates } = calendarInfo;
+    const sundayDateSet = new Set(sundayDates);
     const todayStr = typeof referenceDate === 'string' ? referenceDate : getKolkataDate(referenceDate);
     const completedWorkingDates = workingDates.filter((d) => d < todayStr);
+    const instFilter = options?.instituteId ? buildInstituteUserCondition('u', options.instituteId) : null;
+    const instSql = instFilter ? ` AND ${instFilter.clause}` : '';
+    const instParams = instFilter ? instFilter.params : [];
+
+    const hasValidTimestamp = (val) => {
+        if (typeof val !== 'string') return false;
+        const clean = val.trim();
+        return clean !== '' && clean !== '-' && clean !== '—';
+    };
 
     const staffList = db.prepare(`
-        SELECT id, name, department, employee_id, role, status
-        FROM users
-        WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-        ORDER BY id ASC
-    `).all();
+        SELECT u.id, u.name, u.department, u.college, u.institute_id, u.employee_id, u.role, u.status
+        FROM users u
+        WHERE LOWER(u.role) = 'staff' AND u.status IN ('active', 'approved')${instSql}
+        ORDER BY u.id ASC
+    `).all(...instParams);
 
     const attendanceRows = db.prepare(`
-        SELECT DISTINCT a.user_id, a.date
+        SELECT a.user_id, a.date, a.punch_in_time, a.punch_in_utc, a.punch_out_time, a.punch_out_utc, a.status
         FROM attendance a
         JOIN users u ON a.user_id = u.id
         WHERE LOWER(u.role) = 'staff'
           AND u.status IN ('active', 'approved')
           AND a.date BETWEEN ? AND ?
-          AND LOWER(COALESCE(a.status, 'present')) != 'absent'
-    `).all(startDate, endDate);
+          AND LOWER(COALESCE(a.status, 'present')) != 'absent'${instSql}
+    `).all(startDate, endDate, ...instParams);
 
     const approvedLeaveRows = db.prepare(`
-        SELECT user_id, start_date, end_date
-        FROM leaves
-        WHERE status = 'approved'
-          AND start_date <= ?
-          AND end_date >= ?
-    `).all(endDate, startDate);
+        SELECT l.user_id, l.start_date, l.end_date
+        FROM leaves l
+        JOIN users u ON l.user_id = u.id
+        WHERE l.status = 'approved'
+          AND l.start_date <= ?
+          AND l.end_date >= ?${instSql}
+    `).all(endDate, startDate, ...instParams);
 
     const approvedOdRows = db.prepare(`
-        SELECT user_id, date
-        FROM od_requests
-        WHERE status = 'approved'
-          AND date BETWEEN ? AND ?
-    `).all(startDate, endDate);
+        SELECT o.user_id, COALESCE(o.start_date, o.date) AS start_date, COALESCE(o.end_date, o.date) AS end_date
+        FROM od_requests o
+        JOIN users u ON o.user_id = u.id
+        WHERE o.status = 'approved'
+          AND COALESCE(o.start_date, o.date) <= ?
+          AND COALESCE(o.end_date, o.date) >= ?${instSql}
+    `).all(endDate, startDate, ...instParams);
 
     const presentMap = new Map();
+    const sundayDutyMap = new Map();
     for (const row of attendanceRows) {
         if (!presentMap.has(row.user_id)) presentMap.set(row.user_id, new Set());
         presentMap.get(row.user_id).add(row.date);
+
+        // Count only completed and valid Sunday attendance records once per Sunday
+        if (sundayDateSet.has(row.date)) {
+            const hasValidIn = hasValidTimestamp(row.punch_in_time) || hasValidTimestamp(row.punch_in_utc);
+            const hasCompletedOut = hasValidTimestamp(row.punch_out_time) || hasValidTimestamp(row.punch_out_utc);
+            if (hasValidIn && hasCompletedOut) {
+                if (!sundayDutyMap.has(row.user_id)) sundayDutyMap.set(row.user_id, new Set());
+                sundayDutyMap.get(row.user_id).add(row.date);
+            }
+        }
     }
 
     const leaveMap = new Map();
@@ -163,15 +191,19 @@ function computeMonthlyStaffSummary(year, month, db, referenceDate = new Date())
     const odMap = new Map();
     for (const row of approvedOdRows) {
         if (!odMap.has(row.user_id)) odMap.set(row.user_id, new Set());
-        odMap.get(row.user_id).add(row.date);
+        for (const d of enumerateDatesInRange(row.start_date, row.end_date)) {
+            odMap.get(row.user_id).add(d);
+        }
     }
 
     const staffSummary = staffList.map((staff) => {
         const presentDates = presentMap.get(staff.id) || new Set();
+        const sundayDutyDates = sundayDutyMap.get(staff.id) || new Set();
         const leaveRanges = leaveMap.get(staff.id) || [];
         const odDates = odMap.get(staff.id) || new Set();
 
         const actualPresentDays = presentDates.size;
+        const sundayDutyCount = sundayDutyDates.size;
         let absentDays = 0;
 
         for (const workDate of completedWorkingDates) {
@@ -190,7 +222,8 @@ function computeMonthlyStaffSummary(year, month, db, referenceDate = new Date())
             role: staff.role,
             totalWorkingDays,
             actualPresentDays,
-            absentDays
+            absentDays,
+            sundayDutyCount
         };
     });
 
@@ -242,11 +275,14 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
 
     const viewerRole = (viewerUser.role || '').toLowerCase();
     const isPrincipal = viewerRole === 'hoi' || viewerRole === 'principal';
+    const instFilter = isPrincipal && viewerUser.instituteId
+        ? buildInstituteUserCondition('u', viewerUser.instituteId)
+        : null;
 
     let leaveConditions = ['l.start_date <= ?', 'l.end_date >= ?'];
     let leaveParams = [endDate, startDate];
-    let odConditions = ['o.date BETWEEN ? AND ?'];
-    let odParams = [startDate, endDate];
+    let odConditions = ['COALESCE(o.start_date, o.date) <= ?', 'COALESCE(o.end_date, o.date) >= ?'];
+    let odParams = [endDate, startDate];
 
     if (isPrincipal) {
         leaveConditions.push("UPPER(COALESCE(l.role, 'STAFF')) = 'STAFF'");
@@ -258,6 +294,12 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
         if (viewerUser.id) {
             odConditions.push('o.user_id != ?');
             odParams.push(viewerUser.id);
+        }
+        if (instFilter) {
+            leaveConditions.push(instFilter.clause);
+            leaveParams.push(...instFilter.params);
+            odConditions.push(instFilter.clause);
+            odParams.push(...instFilter.params);
         }
     }
 
@@ -274,7 +316,10 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
     `).all(...leaveParams);
 
     const odRows = db.prepare(`
-        SELECT o.id, o.user_id, o.purpose, o.place, o.date, o.status, o.role,
+        SELECT o.id, o.user_id, o.purpose, o.place, o.date,
+               COALESCE(o.start_date, o.date) AS start_date,
+               COALESCE(o.end_date, o.date) AS end_date,
+               o.total_days, o.status, o.role,
                o.document_name, o.document_path, o.document_mime, o.document_size, o.uploaded_at, o.created_at,
                CASE WHEN (o.document_path IS NOT NULL AND TRIM(o.document_path) != '')
                       OR EXISTS (SELECT 1 FROM od_documents d WHERE d.od_id = o.id)
@@ -286,15 +331,22 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
         LEFT JOIN users u ON o.user_id = u.id
         LEFT JOIN users rev ON o.reviewed_by = rev.id
         WHERE ${odConditions.join(' AND ')}
-        ORDER BY o.date DESC, o.id DESC
+        ORDER BY COALESCE(o.start_date, o.date) DESC, o.id DESC
     `).all(...odParams);
 
+    const staffWhereParts = ["LOWER(u.role) = 'staff'", "u.status IN ('active', 'approved')"];
+    const staffParams = [];
+    if (instFilter) {
+        staffWhereParts.push(instFilter.clause);
+        staffParams.push(...instFilter.params);
+    }
+
     const staffRows = db.prepare(`
-        SELECT id, name, department, employee_id, role
-        FROM users
-        WHERE LOWER(role) = 'staff' AND status IN ('active', 'approved')
-        ORDER BY id ASC
-    `).all();
+        SELECT u.id, u.name, u.department, u.employee_id, u.role
+        FROM users u
+        WHERE ${staffWhereParts.join(' AND ')}
+        ORDER BY u.id ASC
+    `).all(...staffParams);
 
     const staffMap = new Map();
     const ensureStaffBucket = (u) => {
@@ -387,6 +439,13 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
 
     for (const o of odRows) {
         const status = (o.status || 'pending').toLowerCase().trim();
+        const oStart = o.start_date || o.date;
+        const oEnd = o.end_date || oStart;
+        const durationDays = countCalendarDaysInclusive(oStart, oEnd);
+        const clampedStart = oStart > startDate ? oStart : startDate;
+        const clampedEnd = oEnd < endDate ? oEnd : endDate;
+        const daysInSelectedMonth = countCalendarDaysInclusive(clampedStart, clampedEnd);
+
         const entry = {
             uid: `od-${o.id}`,
             id: o.id,
@@ -397,11 +456,11 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
             department: o.department || 'Academic',
             employee_id: o.employee_id || null,
             typeOrPlace: o.place || 'Official Duty',
-            applicationDate: o.created_at || o.uploaded_at || o.decision_time || o.date,
-            startDate: o.date,
-            endDate: o.date,
-            durationDays: 1,
-            daysInSelectedMonth: 1,
+            applicationDate: o.created_at || o.uploaded_at || o.decision_time || oStart,
+            startDate: oStart,
+            endDate: oEnd,
+            durationDays,
+            daysInSelectedMonth,
             reason: o.purpose || '—',
             documentName: o.document_name || null,
             documentPath: o.document_path || null,
@@ -425,12 +484,16 @@ function computeMonthlyLeaveODRegister(year, month, db, viewerUser = {}) {
         bucket.totalApplications++;
         if (status === 'approved') {
             bucket.approvedCount++;
-            bucket.approvedODDates.add(o.date);
+            for (const d of enumerateDatesInRange(clampedStart, clampedEnd)) {
+                bucket.approvedODDates.add(d);
+            }
         } else if (status === 'rejected') {
             bucket.rejectedCount++;
         } else {
             bucket.pendingCount++;
-            bucket.pendingODDates.add(o.date);
+            for (const d of enumerateDatesInRange(clampedStart, clampedEnd)) {
+                bucket.pendingODDates.add(d);
+            }
         }
     }
 

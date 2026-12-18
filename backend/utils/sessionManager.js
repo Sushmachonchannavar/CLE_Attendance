@@ -144,7 +144,7 @@ function verifyAndRotateSession(db, { rawRefreshToken, deviceId, ip = '', userAg
     let session = db.prepare(`
         SELECT s.*, u.name AS user_name, u.phone AS user_phone, u.role AS user_role, 
                u.employee_id AS user_employee_id, u.status AS user_status, u.college AS user_college,
-               u.department AS user_department, u.designation AS user_designation
+               u.department AS user_department, u.designation AS user_designation, u.employment_type AS user_employment_type
         FROM user_sessions s
         JOIN users u ON s.user_id = u.id
         WHERE s.refresh_token_hash = ? 
@@ -161,7 +161,7 @@ function verifyAndRotateSession(db, { rawRefreshToken, deviceId, ip = '', userAg
             session = db.prepare(`
                 SELECT s.*, u.name AS user_name, u.phone AS user_phone, u.role AS user_role, 
                        u.employee_id AS user_employee_id, u.status AS user_status, u.college AS user_college,
-                       u.department AS user_department, u.designation AS user_designation
+                       u.department AS user_department, u.designation AS user_designation, u.employment_type AS user_employment_type
                 FROM user_sessions s
                 JOIN users u ON s.user_id = u.id
                 WHERE s.prev_refresh_token_hash = ? 
@@ -200,6 +200,7 @@ function verifyAndRotateSession(db, { rawRefreshToken, deviceId, ip = '', userAg
         college: session.user_college,
         department: session.user_department,
         designation: session.user_designation,
+        employment_type: session.user_employment_type || null,
         status: session.user_status
     };
 
@@ -210,6 +211,7 @@ function verifyAndRotateSession(db, { rawRefreshToken, deviceId, ip = '', userAg
             valid: true,
             sessionId: session.id,
             deviceId: session.device_id,
+            selectedInstituteId: session.selected_institute_id || null,
             newRefreshToken: rawRefreshToken,
             user: updatedUser
         };
@@ -255,6 +257,7 @@ function verifyAndRotateSession(db, { rawRefreshToken, deviceId, ip = '', userAg
         valid: true,
         sessionId: session.id,
         deviceId: session.device_id,
+        selectedInstituteId: session.selected_institute_id || null,
         newRefreshToken: newRawRefreshToken,
         user: updatedUser
     };

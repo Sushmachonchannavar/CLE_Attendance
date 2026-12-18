@@ -2,7 +2,24 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polygon, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Maximize2, Users, Compass, Clock, MapPin, CheckCircle, ShieldAlert } from 'lucide-react';
+import { Maximize2, Users, Compass, Clock, MapPin, CheckCircle, ShieldAlert, Navigation, X } from 'lucide-react';
+
+// Distinct high-contrast color palette per staff member so trails and badges are distinguishable
+const STAFF_COLORS = [
+    '#2563eb', // blue
+    '#7c3aed', // violet
+    '#0d9488', // teal
+    '#db2777', // pink
+    '#ea580c', // orange
+    '#059669', // emerald
+    '#4f46e5', // indigo
+    '#b91c1c'  // crimson
+];
+
+export const getStaffTrailColor = (userId) => {
+    const idx = Math.abs(Number(userId) || 0) % STAFF_COLORS.length;
+    return STAFF_COLORS[idx];
+};
 
 // Distance calculation between two lat/lng points in meters (Haversine formula)
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -38,7 +55,9 @@ function getSpiderfyPositions(centerLat, centerLng, count) {
 // Custom staff DivIcon
 const createCustomStaffIcon = (staff, isSelected, isSpiderfied = false) => {
     const isInside = staff.isInsideCampus;
-    const bgColor = isInside ? 'bg-emerald-600' : 'bg-rose-600';
+    const isLive = Boolean(staff.isTracking && isInside);
+    const staffColor = getStaffTrailColor(staff.userId);
+    const bgColor = isLive ? 'bg-emerald-600' : (!isInside ? 'bg-rose-600' : 'bg-slate-600');
     const initials = (staff.name || 'S')
         .split(' ')
         .map(n => n[0])
@@ -60,16 +79,16 @@ const createCustomStaffIcon = (staff, isSelected, isSpiderfied = false) => {
              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
              <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-amber-500 border border-white"></span>
            </span>`
-        : '';
+        : `<span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white shadow-sm" style="background-color:${staffColor};"></span>`;
 
     const spiderBadge = isSpiderfied
-        ? `<span class="absolute -bottom-1 -right-1 px-1 bg-slate-900 text-[8px] text-white rounded font-mono">loc</span>`
+        ? `<span class="absolute -bottom-1 -left-1 px-1 bg-slate-900 text-[8px] text-white rounded font-mono">loc</span>`
         : '';
 
     return L.divIcon({
         className: 'custom-staff-icon bg-transparent border-0',
         html: `
-            <div class="relative flex flex-col items-center cursor-pointer ${containerStyle}">
+            <div class="relative flex flex-col items-center cursor-pointer ${containerStyle}" data-staff-marker="${staff.userId}">
                 ${selectedPing}
                 <div class="w-9 h-9 ${bgColor} text-white rounded-2xl flex items-center justify-center ${ringStyle} relative">
                     <span class="font-black text-xs tracking-tight">${initials}</span>
@@ -87,6 +106,35 @@ const createCustomStaffIcon = (staff, isSelected, isSpiderfied = false) => {
         iconSize: [44, 52],
         iconAnchor: [22, 26],
         popupAnchor: [0, -26]
+    });
+};
+
+// Start (Punch-In) origin pin for a staff member's movement route
+const createStartPinIcon = (color) => {
+    return L.divIcon({
+        className: 'custom-start-pin bg-transparent border-0',
+        html: `
+            <div class="flex flex-col items-center">
+                <div class="px-1.5 py-0.5 rounded-full text-[9px] font-black text-white shadow-md border border-white whitespace-nowrap" style="background-color:${color};">
+                    START
+                </div>
+                <div class="w-2.5 h-2.5 rounded-full border-2 border-white shadow mt-0.5" style="background-color:${color};"></div>
+            </div>
+        `,
+        iconSize: [44, 30],
+        iconAnchor: [22, 25],
+        popupAnchor: [0, -24]
+    });
+};
+
+// Intermediate GPS waypoint dot along the movement trail
+const createWaypointIcon = (color) => {
+    return L.divIcon({
+        className: 'custom-waypoint-pin bg-transparent border-0',
+        html: `<div class="w-3 h-3 rounded-full border-2 border-white shadow-sm" style="background-color:${color};"></div>`,
+        iconSize: [12, 12],
+        iconAnchor: [6, 6],
+        popupAnchor: [0, -8]
     });
 };
 
@@ -223,7 +271,9 @@ const MapController = ({ selectedStaff, focusTrigger, onResetReady }) => {
 const AdminMapDashboard = ({
     staffList = [],
     selectedEmployeeId = null,
+    selectedTrailOverride = null,
     onSelectEmployee = () => {},
+    onClearSelection = () => {},
     focusTrigger = 0
 }) => {
     const [expandedClusterIds, setExpandedClusterIds] = useState(new Set());
@@ -331,15 +381,56 @@ const AdminMapDashboard = ({
         });
     };
 
+    // Trails to display: if a staff member is selected, show ONLY their route; otherwise show all staff routes
+    const visibleTrails = useMemo(() => {
+        if (selectedEmployeeId) {
+            const target = validStaff.find(s => s.userId === selectedEmployeeId);
+            const rawTrail = (selectedTrailOverride && selectedTrailOverride.length > 0)
+                ? selectedTrailOverride
+                : (target?.trail || []);
+            if (rawTrail.length === 0 && target) {
+                return [{
+                    userId: target.userId,
+                    name: target.name,
+                    color: getStaffTrailColor(target.userId),
+                    points: [{
+                        lat: parseFloat(target.latitude),
+                        lng: parseFloat(target.longitude),
+                        pointType: 'punch_in',
+                        timestamp: target.timestamp
+                    }]
+                }];
+            }
+            return rawTrail.length > 0 ? [{
+                userId: selectedEmployeeId,
+                name: target?.name || 'Staff',
+                color: getStaffTrailColor(selectedEmployeeId),
+                points: rawTrail
+            }] : [];
+        }
+
+        return validStaff
+            .map(s => ({
+                userId: s.userId,
+                name: s.name,
+                color: getStaffTrailColor(s.userId),
+                points: Array.isArray(s.trail) ? s.trail : []
+            }))
+            .filter(t => t.points.length >= 2);
+    }, [validStaff, selectedEmployeeId, selectedTrailOverride]);
+
     const renderPopupContent = (staff, isSpiderfied = false) => {
         const lat = parseFloat(staff.latitude);
         const lng = parseFloat(staff.longitude);
+        const lastUpdatedFormatted = staff.timestamp
+            ? new Date(staff.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            : 'N/A';
 
         return (
             <Popup className="rounded-2xl overflow-hidden shadow-xl border border-slate-200">
-                <div className="p-1 min-w-[220px] text-xs">
+                <div className="p-1 min-w-[235px] text-xs">
                     {/* Header */}
-                    <div className="font-bold text-sm border-b border-slate-100 pb-2 mb-2 flex items-center justify-between">
+                    <div className="font-bold text-sm border-b border-slate-100 pb-2 mb-2 flex items-center justify-between gap-2">
                         <span className="text-slate-900 font-extrabold">{staff.name}</span>
                         <span className="text-[10px] text-slate-500 font-mono bg-slate-100 px-1.5 py-0.5 rounded">
                             ID: {staff.employeeId}
@@ -349,25 +440,57 @@ const AdminMapDashboard = ({
                     {/* Details list */}
                     <div className="space-y-1.5 text-slate-600">
                         <div className="flex items-center justify-between">
+                            <span className="font-semibold text-slate-400">Tracking Status:</span>
+                            <span className={`font-black uppercase text-[10px] px-2 py-0.5 rounded-full border ${
+                                staff.isTracking && staff.isInsideCampus
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}>
+                                {staff.isTracking && staff.isInsideCampus ? 'LIVE TRACKING ACTIVE' : 'TRACKING STOPPED'}
+                            </span>
+                        </div>
+
+                        <div className="flex items-center justify-between">
                             <span className="font-semibold text-slate-400">Campus Status:</span>
                             <span className={`font-black uppercase text-[10px] px-2 py-0.5 rounded-full border ${
                                 staff.isInsideCampus
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                     : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}>
-                                {staff.isInsideCampus ? 'Inside Campus' : 'Outside Campus'}
+                                {staff.isInsideCampus ? 'INSIDE CAMPUS' : 'OUTSIDE CAMPUS'}
                             </span>
                         </div>
 
                         <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-400">Punch-In Time:</span>
-                            <span className="font-medium text-slate-800">{staff.punchInTime || 'N/A'}</span>
+                            <span className="font-semibold text-slate-400">Location Type:</span>
+                            <span className={`font-bold text-[10px] uppercase px-2 py-0.5 rounded-full border ${
+                                staff.isTracking && staff.isInsideCampus
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                            }`}>
+                                {staff.isTracking && staff.isInsideCampus ? 'Current Live Location' : 'Last Known Location'}
+                            </span>
                         </div>
 
                         <div className="flex items-center justify-between">
-                            <span className="font-semibold text-slate-400">GPS Telemetry:</span>
-                            <span className={`font-medium ${staff.stale ? 'text-amber-600 font-bold' : 'text-slate-800'}`}>
-                                {staff.stale ? `Stale (${staff.lastUpdatedText})` : staff.lastUpdatedText || 'Just now'}
+                            <span className="font-semibold text-slate-400">Punch-In / Out:</span>
+                            <span className="font-medium text-slate-800">
+                                {staff.punchInTime || 'N/A'}{staff.punchOutTime ? ` → ${staff.punchOutTime}` : ''}
+                            </span>
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                            <span className="font-semibold text-slate-400">Last Updated:</span>
+                            <span className={`font-medium ${staff.isTracking && staff.stale ? 'text-amber-600 font-bold' : 'text-slate-800'}`}>
+                                {lastUpdatedFormatted} ({staff.lastUpdatedText || 'just now'})
+                            </span>
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                            <span className="font-semibold text-slate-400">Route Points:</span>
+                            <span className="font-bold text-blue-700">
+                                {staff.trailCount || (staff.trail ? staff.trail.length : 1)} fix{(staff.trailCount || 1) === 1 ? '' : 'es'}
+                                {staff.movedFromPunchInMeters > 0 ? ` (${staff.movedFromPunchInMeters}m from start)` : ''}
                             </span>
                         </div>
 
@@ -381,13 +504,19 @@ const AdminMapDashboard = ({
                         {/* Coordinates Footer */}
                         <div className="pt-2 mt-2 border-t border-slate-100 text-[10px] font-mono text-slate-400 flex flex-col gap-0.5">
                             <div className="flex justify-between">
-                                <span>Actual Latitude:</span>
+                                <span>{staff.isTracking && staff.isInsideCampus ? 'Current Latitude:' : 'Last Known Latitude:'}</span>
                                 <span className="text-slate-700 font-bold">{lat.toFixed(5)}</span>
                             </div>
                             <div className="flex justify-between">
-                                <span>Actual Longitude:</span>
+                                <span>{staff.isTracking && staff.isInsideCampus ? 'Current Longitude:' : 'Last Known Longitude:'}</span>
                                 <span className="text-slate-700 font-bold">{lng.toFixed(5)}</span>
                             </div>
+                            {staff.punchInLatitude != null && staff.punchInLongitude != null && (
+                                <div className="flex justify-between text-slate-400">
+                                    <span>Punch-In Origin:</span>
+                                    <span>{Number(staff.punchInLatitude).toFixed(5)}, {Number(staff.punchInLongitude).toFixed(5)}</span>
+                                </div>
+                            )}
                             {isSpiderfied && (
                                 <div className="text-amber-600 font-sans font-semibold text-[10px] mt-0.5">
                                     * Spiderfied layout (co-located staff)
@@ -414,6 +543,17 @@ const AdminMapDashboard = ({
                     <Maximize2 className="w-3.5 h-3.5 text-blue-600" />
                     <span>Campus View</span>
                 </button>
+                {selectedEmployeeId && (
+                    <button
+                        type="button"
+                        data-testid="clear-staff-selection-btn"
+                        onClick={onClearSelection}
+                        className="px-3 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold rounded-xl shadow-lg border border-amber-500/80 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                    >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Show All Routes</span>
+                    </button>
+                )}
             </div>
 
             <MapContainer
@@ -465,6 +605,69 @@ const AdminMapDashboard = ({
                         </div>
                     </Popup>
                 </Marker>
+
+                {/* Render Staff Movement Trail Polylines & Waypoints */}
+                {visibleTrails.map((trailItem) => {
+                    const positions = trailItem.points.map((pt) => [pt.lat, pt.lng]);
+                    const isFocused = selectedEmployeeId === trailItem.userId;
+
+                    return (
+                        <React.Fragment key={`trail-${trailItem.userId}`}>
+                            {positions.length >= 2 && (
+                                <Polyline
+                                    positions={positions}
+                                    pathOptions={{
+                                        color: trailItem.color,
+                                        weight: isFocused ? 5 : 3.5,
+                                        opacity: isFocused ? 0.92 : 0.72
+                                    }}
+                                />
+                            )}
+
+                            {/* Show punch-in START pin and intermediate waypoints when a trail has movement */}
+                            {trailItem.points.length >= 2 && (
+                                <Marker
+                                    position={positions[0]}
+                                    icon={createStartPinIcon(trailItem.color)}
+                                >
+                                    <Popup>
+                                        <div className="text-xs">
+                                            <div className="font-bold text-slate-900">{trailItem.name} • Punch-In Origin</div>
+                                            <div className="text-slate-500 mt-0.5">
+                                                {trailItem.points[0].timestamp
+                                                    ? new Date(trailItem.points[0].timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                                                    : ''}
+                                            </div>
+                                            <div className="font-mono text-[10px] text-slate-600 mt-0.5">
+                                                {trailItem.points[0].lat.toFixed(5)}, {trailItem.points[0].lng.toFixed(5)}
+                                            </div>
+                                        </div>
+                                    </Popup>
+                                </Marker>
+                            )}
+
+                            {isFocused && trailItem.points.slice(1, -1).map((pt, idx) => (
+                                <Marker
+                                    key={`wp-${trailItem.userId}-${idx}`}
+                                    position={[pt.lat, pt.lng]}
+                                    icon={createWaypointIcon(trailItem.color)}
+                                >
+                                    <Popup>
+                                        <div className="text-xs">
+                                            <div className="font-bold text-slate-900">Waypoint #{idx + 2}</div>
+                                            <div className="text-slate-500">
+                                                {pt.timestamp ? new Date(pt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''}
+                                            </div>
+                                            <div className="font-mono text-[10px] text-slate-600">
+                                                {pt.lat.toFixed(5)}, {pt.lng.toFixed(5)}
+                                            </div>
+                                        </div>
+                                    </Popup>
+                                </Marker>
+                            ))}
+                        </React.Fragment>
+                    );
+                })}
 
                 {/* Render Staff Clusters / Markers */}
                 {clusters.map((cluster) => {

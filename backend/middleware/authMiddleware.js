@@ -43,27 +43,47 @@ module.exports = (req, res, next) => {
             return res.status(401).json({ error: 'Invalid token payload.', code: 'INVALID_TOKEN_PAYLOAD' });
         }
 
-        // Verify if session has been explicitly revoked in SQLite
+        const db = require('../database');
+        const { getInstituteById } = require('../utils/institutes');
+        let sessionRecord = null;
+        let hasSessionRecord = false;
+
+        // Verify if session has been explicitly revoked in SQLite and resolve session-level institute binding
         if (decoded.sessionId) {
             try {
-                const db = require('../database');
-                const sess = db.prepare('SELECT is_revoked, expires_at FROM user_sessions WHERE id = ?').get(decoded.sessionId);
-                if (sess && (sess.is_revoked === 1 || new Date(sess.expires_at) <= new Date())) {
-                    return res.status(401).json({ 
-                        error: 'Session has been revoked or expired.',
-                        code: 'SESSION_REVOKED'
-                    });
+                sessionRecord = db
+                    .prepare('SELECT is_revoked, expires_at, selected_institute_id FROM user_sessions WHERE id = ?')
+                    .get(decoded.sessionId);
+                if (sessionRecord) {
+                    hasSessionRecord = true;
+                    if (sessionRecord.is_revoked === 1 || new Date(sessionRecord.expires_at) <= new Date()) {
+                        return res.status(401).json({ 
+                            error: 'Session has been revoked or expired.',
+                            code: 'SESSION_REVOKED'
+                        });
+                    }
                 }
             } catch (dbErr) {
                 // Table might not exist yet during initial boot
             }
         }
 
+        const roleLower = decoded.role.toLowerCase();
+        let validatedInstituteId = null;
+        if (roleLower === 'hoi' || roleLower === 'principal') {
+            const rawInstId = hasSessionRecord
+                ? sessionRecord.selected_institute_id
+                : decoded.instituteId;
+            const inst = getInstituteById(db, rawInstId);
+            validatedInstituteId = inst ? inst.id : null;
+        }
+
         req.user = {
             id: decoded.id,
-            role: decoded.role.toLowerCase(),
+            role: roleLower,
             employeeId: decoded.employeeId,
             phone: decoded.phone,
+            instituteId: validatedInstituteId,
             sessionId: decoded.sessionId || null,
             deviceId: decoded.deviceId || (req.headers && (req.headers['x-device-id'] || req.headers['X-Device-Id'])) || (req.header ? req.header('x-device-id') : null) || null
         };

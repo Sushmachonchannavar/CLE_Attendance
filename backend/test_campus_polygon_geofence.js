@@ -160,8 +160,9 @@ async function runGeofenceTests() {
         }
     }
 
-    // 5b. Return to campus inside geofence -> Resumed Duty punch-in allowed
+    // 5b. Return to campus inside geofence after completed punch-out -> Reject duplicate/overwrite with 409
     {
+        const beforeRow = db.prepare('SELECT punch_out_time, punch_out_utc FROM attendance WHERE user_id = ?').get(testUser.id);
         const req = {
             body: { lat: 16.426026, lng: 74.589250 }, // Inside campus centroid
             user: testUser
@@ -170,16 +171,28 @@ async function runGeofenceTests() {
         await attendanceController.punch(req, res);
 
         const data = res.getData();
-        if (res.getStatus() === 200 && data && data.isResumed && data.message.includes('Resumed Duty')) {
-            console.log(`  [PASS] Returning inside campus geofence resumes duty -> HTTP 200: ${data.message}`);
+        const afterRow = db.prepare('SELECT punch_out_time, punch_out_utc FROM attendance WHERE user_id = ?').get(testUser.id);
+        if (
+            res.getStatus() === 409 &&
+            data &&
+            data.alreadyCompleted &&
+            afterRow.punch_out_time === beforeRow.punch_out_time &&
+            afterRow.punch_out_utc === beforeRow.punch_out_utc
+        ) {
+            console.log(`  [PASS] Returning inside campus preserves completed punch-out -> HTTP 409`);
             passed++;
         } else {
-            console.error(`  [FAIL] Returning inside campus should resume duty. Got:`, res.getStatus(), data);
+            console.error(`  [FAIL] Returning inside campus must not clear/overwrite completed punch-out. Got:`, res.getStatus(), data);
             failed++;
         }
     }
 
-    // 5c. Campus boundary exit beyond 300m -> Automatic Punch-Out recorded
+    // 5c. Reset test row to active shift to test Automatic Punch-Out upon exiting perimeter beyond 300m
+    db.prepare(`
+        UPDATE attendance
+        SET punch_out_time = NULL, punch_out_utc = NULL, location_lat_out = NULL, location_lng_out = NULL, distance_out = NULL, total_working_hours = NULL
+        WHERE user_id = ?
+    `).run(testUser.id);
     {
         const req = {
             body: { lat: 16.429175, lng: 74.589250 }, // 350m away (beyond 300m perimeter)

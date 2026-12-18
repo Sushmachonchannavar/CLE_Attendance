@@ -57,7 +57,7 @@ const attendanceController = require('../backend/controllers/attendanceControlle
 const requestController = require('../backend/controllers/requestController');
 const reportController = require('../backend/controllers/reportController');
 
-const OLD_DEMO_PRINCIPAL = '8888888888';
+//const OLD_DEMO_PRINCIPAL = '8888888888';
 const PERM_PRINCIPAL = '7411666177';
 const REAL_ADMIN = '9448378417';
 const DEMO_ADMIN = '9999999999';
@@ -254,12 +254,21 @@ async function runTests() {
     const decoded = jwt.verify(goodVerifyData.token, process.env.JWT_SECRET);
     assert.strictEqual(decoded.role, 'hoi');
 
+    // Select institute for Principal session before accessing institute-scoped Leave/OD endpoints
+    const selInstRes = createMockRes();
+    await authController.selectInstitute(
+      { user: { id: goodVerifyData.user.id, role: 'hoi', sessionId: decoded.sessionId || null }, body: { instituteId: 1 } },
+      selInstRes
+    );
+    assert.strictEqual(selInstRes.getStatus(), 200);
+    const scopedPrincipalUser = selInstRes.getData().user;
+
     // Verify Principal can still query leave & OD requests
     const reqCheckRes = createMockRes();
-    requestController.getAllLeaves({ user: goodVerifyData.user, query: {} }, reqCheckRes);
+    requestController.getAllLeaves({ user: scopedPrincipalUser, query: {} }, reqCheckRes);
     assert.strictEqual(reqCheckRes.getStatus(), 200, 'Principal must retain access to Leave approval requests');
     const odCheckRes = createMockRes();
-    requestController.getAllODs({ user: goodVerifyData.user, query: {} }, odCheckRes);
+    requestController.getAllODs({ user: scopedPrincipalUser, query: {} }, odCheckRes);
     assert.strictEqual(odCheckRes.getStatus(), 200, 'Principal must retain access to OD approval requests');
     console.log('[PASS] 4. Principal (7411666177) real SMS OTP dispatched, demo OTP rejected, valid OTP verified & permissions preserved');
 
@@ -349,6 +358,20 @@ async function runTests() {
           }
           return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: activeTokenUser }) });
         }
+        if (p.endsWith('/auth/institutes')) {
+          const mockRes = createMockRes();
+          authController.getInstitutes({ user: activeTokenUser }, mockRes);
+          return route.fulfill({ status: mockRes.getStatus(), contentType: 'application/json', body: JSON.stringify(mockRes.getData()) });
+        }
+        if (p.endsWith('/auth/select-institute')) {
+          const mockRes = createMockRes();
+          await authController.selectInstitute({ user: activeTokenUser, body: bodyData }, mockRes);
+          const data = mockRes.getData();
+          if (mockRes.getStatus() === 200 && data.user) {
+            activeTokenUser = data.user;
+          }
+          return route.fulfill({ status: mockRes.getStatus(), contentType: 'application/json', body: JSON.stringify(data) });
+        }
         if (p.endsWith('/reports/daily')) {
           const mockRes = createMockRes();
           reportController.getDailyReport({ user: activeTokenUser, query: Object.fromEntries(reqUrl.searchParams) }, mockRes);
@@ -385,8 +408,8 @@ async function runTests() {
       const rejectText = await page.textContent('body');
       assert(
         rejectText.includes('Mobile number not found') ||
-          rejectText.includes('not registered as Principal') ||
-          rejectText.includes('not authorized'),
+        rejectText.includes('not registered as Principal') ||
+        rejectText.includes('not authorized'),
         'Browser UI must display rejection when entering 8888888888'
       );
 
@@ -406,6 +429,8 @@ async function runTests() {
       const otpInput = page.locator('#otp-verification-input');
       await otpInput.fill(uiOtp);
       await page.click('button:has-text("Verify & Continue")');
+      await page.waitForSelector('text=Select Your Institute', { timeout: 8000 });
+      await page.click('[data-testid="institute-card-1"]');
       await page.waitForSelector('text=Principal Portal', { timeout: 8000 });
       console.log('[PASS] 6. Frontend UI verified: zero demo UI, zero OTP leaks, 8888888888 rejected, 7411666177 logs into Principal Portal');
     } finally {
@@ -420,7 +445,7 @@ async function runTests() {
     for (const sid of createdSessionIds) {
       try {
         db.prepare('DELETE FROM user_sessions WHERE session_id = ?').run(sid);
-      } catch {}
+      } catch { }
     }
     clearAuthArtifacts([OLD_DEMO_PRINCIPAL, PERM_PRINCIPAL, REAL_ADMIN, DEMO_ADMIN, STAFF_PHONE]);
     if (frontendSrv) await new Promise((r) => frontendSrv.server.close(r));

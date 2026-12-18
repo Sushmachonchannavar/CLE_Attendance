@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api, { getBaseURL } from '../utils/api';
+import { getDistanceFromLatLonInMeters, isInsideCampusGeofence } from '../utils/geofence';
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { 
     Radio, 
     ShieldCheck, 
@@ -16,21 +18,35 @@ import {
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
 
 const OFFLINE_QUEUE_KEY = 'cle_offline_location_queue';
-const MAX_QUEUE_SIZE = 50;
-const ACCURACY_THRESHOLD_METERS = 80;
+const PENDING_AUTO_PUNCH_OUT_KEY = 'cle_pending_auto_punch_out';
+const MAX_QUEUE_SIZE = 100;
+const ACCURACY_THRESHOLD_METERS = 300; // Reject unusable >300m noise
+const AUTO_EXIT_MAX_ACCURACY_METERS = 80; // Require accurate GPS readings to confirm geofence exit
+const MIN_MOVEMENT_METERS = 5;
+const HEARTBEAT_INTERVAL_MS = 30000;
+const RETRY_INTERVAL_MS = 5000;
 
-// Reusable Haversine distance helper
-const getDistance = (lat1, lon1, lat2, lon2) => {
-    const R = 6371e3; // meters
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-        Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-        Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
+const getDistance = getDistanceFromLatLonInMeters;
+
+const getPendingAutoPunchOut = () => {
+    try {
+        const raw = localStorage.getItem(PENDING_AUTO_PUNCH_OUT_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+};
+
+const savePendingAutoPunchOut = (payload) => {
+    try {
+        if (!payload) {
+            localStorage.removeItem(PENDING_AUTO_PUNCH_OUT_KEY);
+        } else {
+            localStorage.setItem(PENDING_AUTO_PUNCH_OUT_KEY, JSON.stringify(payload));
+        }
+    } catch (e) {
+        console.error('Failed to persist pending auto-punch-out:', e);
+    }
 };
 
 const getOfflineQueue = () => {
@@ -58,6 +74,7 @@ const LocationTracker = () => {
     const [lastFix, setLastFix] = useState(null);
     const [queueCount, setQueueCount] = useState(0);
     const [permissionError, setPermissionError] = useState(null);
+    const [gpsWarning, setGpsWarning] = useState(null);
     const [showPrivacyModal, setShowPrivacyModal] = useState(false);
     const [isOnline, setIsOnline] = useState(navigator.onLine);
 
@@ -65,15 +82,19 @@ const LocationTracker = () => {
     const nativeWatcherIdRef = useRef(null);
     const webWatchIdRef = useRef(null);
     const intervalIdRef = useRef(null);
+    const retryTimerRef = useRef(null);
+    const isVerifyingStartRef = useRef(false);
+    const autoPunchOutInProgressRef = useRef(false);
     const lastSentLocationRef = useRef(null);
     const isFlushingRef = useRef(false);
+    const highAccuracyRef = useRef(true);
 
-    // Post location update via native HTTP plugin or standard web api
-    const postLocationPayload = useCallback(async (payload) => {
+    // Post JSON payload via native CapacitorHttp (background-safe) or standard web api
+    const postAuthorizedJson = useCallback(async (endpointPath, payload) => {
         const token = localStorage.getItem('token');
         if (!token) return { success: false, error: 'No auth token' };
 
-        const targetUrl = `${getBaseURL()}/employee/location`;
+        const targetUrl = `${getBaseURL()}${endpointPath}`;
 
         if (Capacitor.isNativePlatform()) {
             // CapacitorHttp avoids background WebView HTTP suspension on Android/iOS
@@ -89,36 +110,178 @@ const LocationTracker = () => {
             if (response.status >= 200 && response.status < 300) {
                 return { success: true, data: response.data };
             }
-            throw new Error(`HTTP ${response.status}: ${JSON.stringify(response.data)}`);
+            const err = new Error(`HTTP ${response.status}: ${JSON.stringify(response.data)}`);
+            err.httpStatus = response.status;
+            err.response = { status: response.status, data: response.data };
+            throw err;
         } else {
-            // Web browser mode
-            const res = await api.post('/employee/location', payload);
+            const res = await api.post(endpointPath, payload);
             return { success: true, data: res.data };
         }
     }, []);
 
-    // Flush any offline queued locations once network is accessible
+    const postLocationPayload = useCallback(
+        (payload) => postAuthorizedJson('/employee/location', payload),
+        [postAuthorizedJson]
+    );
+
+    // Stop all tracking services immediately
+    const stopTracking = useCallback(async () => {
+        isVerifyingStartRef.current = false;
+
+        if (nativeWatcherIdRef.current) {
+            const idToRemove = nativeWatcherIdRef.current;
+            nativeWatcherIdRef.current = null;
+            try {
+                await BackgroundGeolocation.removeWatcher({ id: idToRemove });
+            } catch (err) {
+                console.warn('Error removing native watcher:', err);
+            }
+        }
+
+        if (webWatchIdRef.current !== null && navigator.geolocation) {
+            navigator.geolocation.clearWatch(webWatchIdRef.current);
+            webWatchIdRef.current = null;
+        }
+
+        if (intervalIdRef.current) {
+            clearInterval(intervalIdRef.current);
+            intervalIdRef.current = null;
+        }
+
+        lastSentLocationRef.current = null;
+        setGpsWarning(null);
+        setIsTracking(false);
+    }, []);
+
+    const finalizeAutoPunchOut = useCallback((record, message = 'Campus boundary exit detected. Automatic Punch-Out has been recorded.') => {
+        savePendingAutoPunchOut(null);
+        localStorage.removeItem(OFFLINE_QUEUE_KEY);
+        setQueueCount(0);
+        isPunchedInRef.current = false;
+        if (retryTimerRef.current) {
+            clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+        }
+        stopTracking();
+
+        window.dispatchEvent(new CustomEvent('punch-status-change', {
+            detail: {
+                punchedIn: false,
+                punchedOut: true,
+                isAutoExit: true,
+                record: record || null,
+                message
+            }
+        }));
+    }, [stopTracking]);
+
+    // Flush any pending auto-punch-out queued during offline disconnect or transient error
+    const flushPendingAutoPunchOut = useCallback(async () => {
+        const pending = getPendingAutoPunchOut();
+        if (!pending || autoPunchOutInProgressRef.current) return;
+        const token = localStorage.getItem('token');
+        if (!token) return;
+
+        if (!navigator.onLine) {
+            if (!retryTimerRef.current) {
+                retryTimerRef.current = setTimeout(() => {
+                    retryTimerRef.current = null;
+                    flushPendingAutoPunchOut();
+                }, RETRY_INTERVAL_MS);
+            }
+            return;
+        }
+
+        autoPunchOutInProgressRef.current = true;
+        try {
+            const payload = {
+                lat: pending.lat,
+                lng: pending.lng,
+                accuracy: pending.accuracy ?? null,
+                isAutoExit: true,
+                eventTimestamp: pending.eventTimestamp,
+                isOfflineRetry: Boolean(pending.isOfflineRetry)
+            };
+            const res = await postAuthorizedJson('/attendance/auto-punch-out', payload);
+            finalizeAutoPunchOut(
+                res.data?.record || { punch_out_time: res.data?.time, punch_out_utc: res.data?.utcTime },
+                'Campus boundary exit detected. Automatic Punch-Out has been recorded.'
+            );
+        } catch (err) {
+            const status = err?.response?.status || err?.httpStatus;
+            const errData = err?.response?.data;
+
+            if (status === 409 && errData?.alreadyCompleted) {
+                // Already recorded on backend (idempotent completion)
+                finalizeAutoPunchOut(errData.record, 'Automatic Punch-Out recorded.');
+                return;
+            }
+
+            if (status === 400 || status === 401 || status === 403) {
+                // Stale or unauthorized session, or user actually inside geofence -> clear pending queue
+                savePendingAutoPunchOut(null);
+                return;
+            }
+
+            // Network or server outage -> preserve eventTimestamp and schedule safe retry (NO deadlock)
+            savePendingAutoPunchOut({
+                ...pending,
+                isOfflineRetry: true
+            });
+            if (!retryTimerRef.current) {
+                retryTimerRef.current = setTimeout(() => {
+                    retryTimerRef.current = null;
+                    flushPendingAutoPunchOut();
+                }, RETRY_INTERVAL_MS);
+            }
+        } finally {
+            autoPunchOutInProgressRef.current = false;
+        }
+    }, [postAuthorizedJson, finalizeAutoPunchOut]);
+
+    // Flush any offline queued locations (only inside-campus coordinates permitted)
     const flushOfflineQueue = useCallback(async () => {
-        if (isFlushingRef.current) return;
-        const queue = getOfflineQueue();
-        if (queue.length === 0) return;
+        if (isFlushingRef.current || !isPunchedInRef.current) return;
+        const queue = getOfflineQueue().filter((pt) => isInsideCampusGeofence(pt.lat, pt.lng).isInside);
+        if (queue.length === 0) {
+            localStorage.removeItem(OFFLINE_QUEUE_KEY);
+            setQueueCount(0);
+            return;
+        }
 
         isFlushingRef.current = true;
         try {
-            await postLocationPayload({ locations: queue });
+            const res = await postLocationPayload({ locations: queue });
             localStorage.removeItem(OFFLINE_QUEUE_KEY);
             setQueueCount(0);
+            if (res.data?.autoPunchedOut || res.data?.alreadyCompleted) {
+                finalizeAutoPunchOut(
+                    res.data.record || { punch_out_time: res.data.time, punch_out_utc: res.data.utcTime },
+                    res.data.message || 'Campus boundary exit detected during offline sync. Automatic Punch-Out recorded.'
+                );
+            }
         } catch (err) {
-            console.warn('Queue flush retry deferred:', err?.message || err);
+            const status = err?.response?.status || err?.httpStatus;
+            if (status === 400 || status === 401 || status === 403) {
+                localStorage.removeItem(OFFLINE_QUEUE_KEY);
+                setQueueCount(0);
+                if (err?.response?.data?.alreadyCompleted && err?.response?.data?.record) {
+                    finalizeAutoPunchOut(err.response.data.record);
+                }
+            } else {
+                console.warn('Queue flush retry deferred:', err?.message || err);
+            }
         } finally {
             isFlushingRef.current = false;
         }
-    }, [postLocationPayload]);
+    }, [postLocationPayload, finalizeAutoPunchOut]);
 
-    // Keep online state in sync
+    // Keep online state in sync and flush pending retries immediately on reconnect
     useEffect(() => {
         const handleOnline = () => {
             setIsOnline(true);
+            flushPendingAutoPunchOut();
             flushOfflineQueue();
         };
         const handleOffline = () => setIsOnline(false);
@@ -127,19 +290,26 @@ const LocationTracker = () => {
         window.addEventListener('offline', handleOffline);
 
         setQueueCount(getOfflineQueue().length);
+        flushPendingAutoPunchOut();
 
         return () => {
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
+            if (retryTimerRef.current) {
+                clearTimeout(retryTimerRef.current);
+                retryTimerRef.current = null;
+            }
         };
-    }, [flushOfflineQueue]);
+    }, [flushPendingAutoPunchOut, flushOfflineQueue]);
 
-    // Securely queue location when offline
+    // Securely queue inside-campus location when offline (deduplicating < 5m stationary duplicates)
     const queueLocation = useCallback((point) => {
+        if (!isInsideCampusGeofence(point.lat, point.lng).isInside) {
+            return;
+        }
         const queue = getOfflineQueue();
-        // Prevent duplicate consecutive entries with identical coordinates
         const last = queue[queue.length - 1];
-        if (last && Math.abs(last.lat - point.lat) < 0.00001 && Math.abs(last.lng - point.lng) < 0.00001) {
+        if (last && getDistance(last.lat, last.lng, point.lat, point.lng) < MIN_MOVEMENT_METERS) {
             return;
         }
         queue.push({
@@ -152,94 +322,191 @@ const LocationTracker = () => {
         setQueueCount(queue.length);
     }, []);
 
-    // Process a new incoming location reading
+    // Trigger immediate GPS tracking shutdown + auto-punch-out upon accurate outside reading
+    const handleOutsideExit = useCallback((lat, lng, cleanAccuracy, timestamp) => {
+        console.log('[Geofence Exit] Accurate outside-campus reading confirmed -> stopping GPS tracking & triggering automatic punch-out.');
+        isPunchedInRef.current = false;
+        localStorage.removeItem(OFFLINE_QUEUE_KEY);
+        setQueueCount(0);
+        stopTracking();
+
+        if (!getPendingAutoPunchOut()) {
+            savePendingAutoPunchOut({
+                lat,
+                lng,
+                accuracy: cleanAccuracy,
+                eventTimestamp: timestamp,
+                isAutoExit: true,
+                isOfflineRetry: !navigator.onLine
+            });
+        }
+        flushPendingAutoPunchOut();
+    }, [stopTracking, flushPendingAutoPunchOut]);
+
+    // Process a new incoming location reading (movement telemetry strictly inside campus + immediate exit stop outside)
     const handleNewLocation = useCallback(
-        async (lat, lng, accuracy, rawTimestamp) => {
-            // Discard readings with excessive GPS inaccuracy
+        async (lat, lng, accuracy, rawTimestamp, { forceHeartbeat = false } = {}) => {
+            if (!isPunchedInRef.current) return;
+
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+            // Discard readings with excessive GPS noise (> 300m)
             if (accuracy && accuracy > ACCURACY_THRESHOLD_METERS) {
+                setGpsWarning(`Low GPS precision (±${Math.round(accuracy)}m). Waiting for clearer fix...`);
                 return;
             }
 
             const timestamp = rawTimestamp ? new Date(rawTimestamp).toISOString() : new Date().toISOString();
-            const point = { lat, lng, accuracy, timestamp };
+            const cleanAccuracy = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy))
+                ? Number(accuracy)
+                : null;
 
-            setLastFix({ lat, lng, accuracy, time: new Date() });
+            const { isInside } = isInsideCampusGeofence(lat, lng);
+            const isAccurateForGeofence = cleanAccuracy === null || cleanAccuracy <= AUTO_EXIT_MAX_ACCURACY_METERS;
+
+            // 1. Crossed outside campus boundary:
+            //    - Ignore inaccurate jitter safely (do not send outside coordinates)
+            //    - On accurate outside reading, IMMEDIATELY stop continuous GPS tracking, do NOT send to /employee/location, and trigger auto-punch-out
+            if (!isInside) {
+                if (!isAccurateForGeofence) {
+                    setGpsWarning(`Inaccurate outside GPS reading (±${Math.round(cleanAccuracy)}m) ignored.`);
+                    return;
+                }
+                handleOutsideExit(lat, lng, cleanAccuracy, timestamp);
+                return;
+            }
+
+            // Inside campus boundary -> valid live update
+            setLastFix({ lat, lng, accuracy: cleanAccuracy || 0, time: new Date() });
             setPermissionError(null);
+            setGpsWarning(null);
+            window.dispatchEvent(new CustomEvent('cle:live-location-fix', {
+                detail: { lat, lng, accuracy: cleanAccuracy || 0, timestamp: Date.now() }
+            }));
 
-            // If offline, queue immediately
+            // 2. Movement Telemetry Delivery (deduplicated < 5m stationary updates)
+            const lastSent = lastSentLocationRef.current;
+            const nowMs = Date.now();
+            const movedMeters = lastSent ? getDistance(lat, lng, lastSent.lat, lastSent.lng) : Infinity;
+            const elapsedMs = lastSent ? nowMs - lastSent.time : Infinity;
+
+            if (lastSent && movedMeters < MIN_MOVEMENT_METERS && (!forceHeartbeat || elapsedMs < HEARTBEAT_INTERVAL_MS)) {
+                return;
+            }
+
+            const point = { lat, lng, accuracy: cleanAccuracy, timestamp };
+
+            // If offline, queue meaningful inside-campus movements
             if (!navigator.onLine) {
                 queueLocation(point);
+                lastSentLocationRef.current = { lat, lng, time: nowMs };
                 return;
             }
 
             try {
-                await postLocationPayload(point);
-                lastSentLocationRef.current = { lat, lng, time: Date.now() };
+                const res = await postLocationPayload(point);
+                lastSentLocationRef.current = { lat, lng, time: nowMs };
 
-                // If queue has pending points, flush them now
+                if (res.data?.autoPunchedOut || res.data?.alreadyCompleted) {
+                    finalizeAutoPunchOut(
+                        res.data.record || { punch_out_time: res.data.time, punch_out_utc: res.data.utcTime },
+                        res.data.message || 'Automatic Punch-Out recorded on campus exit.'
+                    );
+                    return;
+                }
+
                 const pendingQueue = getOfflineQueue();
                 if (pendingQueue.length > 0) {
                     flushOfflineQueue();
                 }
             } catch (err) {
-                console.warn('Location delivery failed, buffering to offline queue:', err?.message || err);
+                const status = err?.response?.status || err?.httpStatus;
+                if (status === 400 || status === 401 || status === 403) {
+                    if (err?.response?.data?.alreadyCompleted && err?.response?.data?.record) {
+                        finalizeAutoPunchOut(err.response.data.record);
+                    } else if (err?.response?.data?.ignored) {
+                        // Inaccurate reading rejected safely without killing valid inside session
+                        return;
+                    } else {
+                        isPunchedInRef.current = false;
+                        stopTracking();
+                    }
+                    return;
+                }
+                console.warn('Location delivery failed, buffering inside fix to offline queue:', err?.message || err);
                 queueLocation(point);
             }
         },
-        [postLocationPayload, queueLocation, flushOfflineQueue]
+        [postLocationPayload, queueLocation, flushOfflineQueue, handleOutsideExit, finalizeAutoPunchOut, stopTracking]
     );
 
-    // Stop all tracking services
-    const stopTracking = useCallback(async () => {
-        if (nativeWatcherIdRef.current) {
-            try {
-                await BackgroundGeolocation.removeWatcher({ id: nativeWatcherIdRef.current });
-            } catch (err) {
-                console.warn('Error removing native watcher:', err);
+    // Acquire one fresh non-cached browser fix before initializing continuous watchPosition
+    const acquireFreshBrowserFix = useCallback(() => {
+        return new Promise((resolve, reject) => {
+            if (!navigator.geolocation) {
+                reject(new Error('Geolocation is not supported on this browser.'));
+                return;
             }
-            nativeWatcherIdRef.current = null;
-        }
 
-        if (webWatchIdRef.current) {
-            navigator.geolocation.clearWatch(webWatchIdRef.current);
-            webWatchIdRef.current = null;
-        }
-
-        if (intervalIdRef.current) {
-            clearInterval(intervalIdRef.current);
-            intervalIdRef.current = null;
-        }
-
-        lastSentLocationRef.current = null;
-        setIsTracking(false);
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    resolve({
+                        lat: pos.coords.latitude,
+                        lng: pos.coords.longitude,
+                        accuracy: pos.coords.accuracy ?? null,
+                        timestamp: pos.timestamp || Date.now()
+                    });
+                },
+                (err) => {
+                    if (err.code === 1) {
+                        reject(err);
+                        return;
+                    }
+                    navigator.geolocation.getCurrentPosition(
+                        (fallbackPos) => {
+                            resolve({
+                                lat: fallbackPos.coords.latitude,
+                                lng: fallbackPos.coords.longitude,
+                                accuracy: fallbackPos.coords.accuracy ?? null,
+                                timestamp: fallbackPos.timestamp || Date.now()
+                            });
+                        },
+                        (fallbackErr) => reject(fallbackErr),
+                        { enableHighAccuracy: false, maximumAge: 0, timeout: 15000 }
+                    );
+                },
+                { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+            );
+        });
     }, []);
 
-    // Start tracking services
-    const startTracking = useCallback(async () => {
-        if (nativeWatcherIdRef.current || webWatchIdRef.current) {
-            return; // Already tracking
+    // Start tracking services strictly AFTER confirming the device is inside the campus boundary
+    const startTracking = useCallback(async (prefetchedFix = null) => {
+        if (!isPunchedInRef.current || nativeWatcherIdRef.current || webWatchIdRef.current !== null || isVerifyingStartRef.current) {
+            return;
         }
 
-        setIsTracking(true);
         setPermissionError(null);
+        setGpsWarning(null);
+        highAccuracyRef.current = true;
 
-        // Native Mobile Path (Capacitor on Android / iOS)
-        if (Capacitor.isNativePlatform()) {
+        const beginNativeWatcher = async () => {
             try {
                 const watcherId = await BackgroundGeolocation.addWatcher(
                     {
                         backgroundTitle: 'CLE Campus Duty Active',
-                        backgroundMessage: 'Attendance location tracking active while on duty.',
+                        backgroundMessage: 'Attendance location tracking active inside campus.',
                         requestPermissions: true,
                         stale: false,
-                        distanceFilter: 15
+                        distanceFilter: 5
                     },
                     (location, error) => {
+                        if (!isPunchedInRef.current) return;
                         if (error) {
                             if (error.code === 'NOT_AUTHORIZED') {
-                                setPermissionError('Background location permission denied. Tap to open Settings.');
+                                setPermissionError('Background location permission denied. Tap Settings to allow "All the time".');
                             } else {
-                                setPermissionError(error.message || 'GPS location error');
+                                setGpsWarning(error.message || 'GPS location error');
                             }
                             return;
                         }
@@ -254,77 +521,157 @@ const LocationTracker = () => {
                         }
                     }
                 );
+
+                if (!isPunchedInRef.current) {
+                    BackgroundGeolocation.removeWatcher({ id: watcherId }).catch(() => {});
+                    return true;
+                }
+
                 nativeWatcherIdRef.current = watcherId;
-                return;
+                return true;
             } catch (nativeErr) {
                 console.warn('Native background watcher failed, falling back to web geolocation:', nativeErr);
+                return false;
+            }
+        };
+
+        const beginWebWatchers = () => {
+            if (!isPunchedInRef.current) return;
+            if (!navigator.geolocation) {
+                setPermissionError('Geolocation is not supported on this browser.');
+                setIsTracking(false);
+                return;
+            }
+
+            const attachWebWatch = (useHighAccuracy) => {
+                if (!isPunchedInRef.current) return;
+                if (webWatchIdRef.current !== null) {
+                    navigator.geolocation.clearWatch(webWatchIdRef.current);
+                    webWatchIdRef.current = null;
+                }
+                highAccuracyRef.current = useHighAccuracy;
+
+                webWatchIdRef.current = navigator.geolocation.watchPosition(
+                    (pos) => {
+                        if (!isPunchedInRef.current) return;
+                        const { latitude, longitude, accuracy } = pos.coords;
+                        handleNewLocation(latitude, longitude, accuracy, pos.timestamp);
+                    },
+                    (err) => {
+                        console.warn(`Web watch error (highAccuracy=${useHighAccuracy}):`, err.message);
+                        if (err.code === 1) {
+                            setPermissionError('Location permission denied. Enable location access in browser settings.');
+                            stopTracking();
+                        } else if (useHighAccuracy && (err.code === 2 || err.code === 3)) {
+                            setGpsWarning('High-accuracy GPS slow indoors — using Wi-Fi/cellular positioning.');
+                            attachWebWatch(false);
+                        }
+                    },
+                    {
+                        enableHighAccuracy: useHighAccuracy,
+                        maximumAge: 0,
+                        timeout: useHighAccuracy ? 15000 : 25000
+                    }
+                );
+            };
+
+            attachWebWatch(true);
+
+            const configuredInterval = import.meta.env.VITE_LOCATION_INTERVAL
+                ? parseInt(import.meta.env.VITE_LOCATION_INTERVAL, 10)
+                : HEARTBEAT_INTERVAL_MS;
+            const pollMs = Math.max(10000, configuredInterval);
+
+            intervalIdRef.current = setInterval(() => {
+                if (navigator.geolocation && isPunchedInRef.current) {
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                            const { latitude, longitude, accuracy } = pos.coords;
+                            handleNewLocation(latitude, longitude, accuracy, pos.timestamp, { forceHeartbeat: true });
+                        },
+                        () => {},
+                        { enableHighAccuracy: highAccuracyRef.current, maximumAge: 0, timeout: 12000 }
+                    );
+                }
+            }, pollMs);
+        };
+
+        // 1. Native Capacitor platform path
+        if (Capacitor.isNativePlatform()) {
+            if (prefetchedFix && Number.isFinite(prefetchedFix.lat) && Number.isFinite(prefetchedFix.lng)) {
+                const { isInside } = isInsideCampusGeofence(prefetchedFix.lat, prefetchedFix.lng);
+                if (!isInside) {
+                    handleOutsideExit(prefetchedFix.lat, prefetchedFix.lng, prefetchedFix.accuracy ?? null, new Date().toISOString());
+                    return;
+                }
+            }
+            setIsTracking(true);
+            const startedNative = await beginNativeWatcher();
+            if (startedNative) {
+                if (prefetchedFix && Number.isFinite(prefetchedFix.lat) && Number.isFinite(prefetchedFix.lng)) {
+                    handleNewLocation(prefetchedFix.lat, prefetchedFix.lng, prefetchedFix.accuracy, prefetchedFix.timestamp || Date.now(), { forceHeartbeat: true });
+                }
+                return;
             }
         }
 
-        // Web Browser / Fallback Path
-        if (!navigator.geolocation) {
-            setPermissionError('Geolocation is not supported on this browser.');
+        // 2. Web browser path: validate fresh inside-campus fix BEFORE attaching watchPosition()
+        let verifiedFix = null;
+        const hasValidPrefetch = Boolean(
+            prefetchedFix &&
+            Number.isFinite(prefetchedFix.lat) &&
+            Number.isFinite(prefetchedFix.lng) &&
+            (!prefetchedFix.timestamp || Date.now() - Number(prefetchedFix.timestamp) <= 15000)
+        );
+
+        if (hasValidPrefetch) {
+            verifiedFix = prefetchedFix;
+        } else {
+            isVerifyingStartRef.current = true;
+            try {
+                verifiedFix = await acquireFreshBrowserFix();
+            } catch (err) {
+                isVerifyingStartRef.current = false;
+                if (err?.code === 1) {
+                    setPermissionError('Location permission denied. Enable location access to verify campus presence.');
+                } else {
+                    setGpsWarning(err?.message || 'Unable to acquire fresh GPS fix for campus verification.');
+                }
+                return;
+            } finally {
+                isVerifyingStartRef.current = false;
+            }
+        }
+
+        if (!isPunchedInRef.current || !verifiedFix) {
             return;
         }
 
-        // Immediate initial fix
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                const { latitude, longitude, accuracy } = pos.coords;
-                handleNewLocation(latitude, longitude, accuracy, pos.timestamp);
-            },
-            (err) => {
-                console.warn('Initial fix error:', err.message);
-                if (err.code === 1) setPermissionError('Location permission denied.');
-            },
-            { enableHighAccuracy: true, timeout: 10000 }
-        );
+        if (verifiedFix.accuracy && verifiedFix.accuracy > ACCURACY_THRESHOLD_METERS) {
+            setGpsWarning(`Low GPS precision (±${Math.round(verifiedFix.accuracy)}m). Tracking paused until clearer fix.`);
+            return;
+        }
 
-        // Watch continuous movements
-        webWatchIdRef.current = navigator.geolocation.watchPosition(
-            (pos) => {
-                const { latitude, longitude, accuracy } = pos.coords;
-                if (accuracy && accuracy > ACCURACY_THRESHOLD_METERS) return;
+        const { isInside } = isInsideCampusGeofence(verifiedFix.lat, verifiedFix.lng);
+        const cleanAccuracy = verifiedFix.accuracy !== undefined && verifiedFix.accuracy !== null && Number.isFinite(Number(verifiedFix.accuracy))
+            ? Number(verifiedFix.accuracy)
+            : null;
+        const isAccurate = cleanAccuracy === null || cleanAccuracy <= AUTO_EXIT_MAX_ACCURACY_METERS;
 
-                const lastSent = lastSentLocationRef.current;
-                if (!lastSent) {
-                    handleNewLocation(latitude, longitude, accuracy, pos.timestamp);
-                } else {
-                    const dist = getDistance(latitude, longitude, lastSent.lat, lastSent.lng);
-                    if (dist >= 10) {
-                        handleNewLocation(latitude, longitude, accuracy, pos.timestamp);
-                    }
-                }
-            },
-            (err) => {
-                console.warn('Web watch error:', err.message);
-                if (err.code === 1) setPermissionError('Location permission denied.');
-            },
-            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-        );
-
-        // Periodic heartbeat check (every 30 seconds)
-        const checkInterval = import.meta.env.VITE_LOCATION_INTERVAL
-            ? parseInt(import.meta.env.VITE_LOCATION_INTERVAL, 10)
-            : 30000;
-
-        intervalIdRef.current = setInterval(() => {
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                    (pos) => {
-                        const { latitude, longitude, accuracy } = pos.coords;
-                        const lastSent = lastSentLocationRef.current;
-                        const now = Date.now();
-                        if (!lastSent || now - lastSent.time >= checkInterval) {
-                            handleNewLocation(latitude, longitude, accuracy, pos.timestamp);
-                        }
-                    },
-                    () => {},
-                    { enableHighAccuracy: true, timeout: 10000 }
-                );
+        if (!isInside) {
+            if (isAccurate) {
+                const exitIso = verifiedFix.timestamp ? new Date(verifiedFix.timestamp).toISOString() : new Date().toISOString();
+                handleOutsideExit(verifiedFix.lat, verifiedFix.lng, cleanAccuracy, exitIso);
+            } else {
+                setGpsWarning(`Outside reading ignored (±${Math.round(cleanAccuracy)}m). Cannot start tracking outside campus.`);
             }
-        }, checkInterval);
-    }, [handleNewLocation]);
+            return;
+        }
+
+        setIsTracking(true);
+        beginWebWatchers();
+        handleNewLocation(verifiedFix.lat, verifiedFix.lng, cleanAccuracy, verifiedFix.timestamp || Date.now(), { forceHeartbeat: true });
+    }, [acquireFreshBrowserFix, handleNewLocation, handleOutsideExit, stopTracking]);
 
     // Check attendance punch status on backend before initiating tracking
     const checkPunchStatus = useCallback(async () => {
@@ -346,6 +693,7 @@ const LocationTracker = () => {
     // Lifecycle manager
     useEffect(() => {
         if (!user || user.role?.toLowerCase() !== 'staff') {
+            isPunchedInRef.current = false;
             stopTracking();
             return;
         }
@@ -353,22 +701,70 @@ const LocationTracker = () => {
         checkPunchStatus();
 
         const handleStatusChange = (e) => {
-            const isPunched = e.detail?.punchedIn;
+            const detail = e.detail || {};
+            const isPunched = Boolean(detail.punchedIn);
             isPunchedInRef.current = isPunched;
             if (isPunched) {
-                startTracking();
+                const prefetchedFix = (Number.isFinite(detail.lat) && Number.isFinite(detail.lng))
+                    ? { lat: detail.lat, lng: detail.lng, accuracy: detail.accuracy ?? null, timestamp: Date.now() }
+                    : null;
+                startTracking(prefetchedFix);
             } else {
+                if (detail.logout) {
+                    localStorage.removeItem(OFFLINE_QUEUE_KEY);
+                    savePendingAutoPunchOut(null);
+                    setQueueCount(0);
+                }
                 stopTracking();
             }
         };
 
+        // Recover cleanly only if still punched in when browser tab resumes from background sleep
+        const handleVisibilityResume = () => {
+            if (document.visibilityState === 'visible' && isPunchedInRef.current) {
+                checkPunchStatus();
+                flushOfflineQueue();
+                if (!Capacitor.isNativePlatform() && navigator.geolocation && isPunchedInRef.current) {
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => handleNewLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, pos.timestamp, { forceHeartbeat: true }),
+                        () => {},
+                        { enableHighAccuracy: highAccuracyRef.current, maximumAge: 0, timeout: 10000 }
+                    );
+                }
+            }
+        };
+
         window.addEventListener('punch-status-change', handleStatusChange);
+        document.addEventListener('visibilitychange', handleVisibilityResume);
+        window.addEventListener('focus', handleVisibilityResume);
+
+        let appStateHandle = null;
+        if (Capacitor.isNativePlatform()) {
+            Promise.resolve(
+                CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+                    if (isActive && isPunchedInRef.current) {
+                        checkPunchStatus();
+                    }
+                    flushPendingAutoPunchOut();
+                    flushOfflineQueue();
+                })
+            )
+                .then((handle) => {
+                    appStateHandle = handle;
+                })
+                .catch(() => {});
+        }
 
         return () => {
             window.removeEventListener('punch-status-change', handleStatusChange);
+            document.removeEventListener('visibilitychange', handleVisibilityResume);
+            window.removeEventListener('focus', handleVisibilityResume);
+            if (appStateHandle && typeof appStateHandle.remove === 'function') {
+                appStateHandle.remove();
+            }
             stopTracking();
         };
-    }, [user, checkPunchStatus, startTracking, stopTracking]);
+    }, [user, checkPunchStatus, startTracking, stopTracking, flushPendingAutoPunchOut, flushOfflineQueue, handleNewLocation]);
 
     // Open device settings for permission troubleshooting
     const handleOpenSettings = async () => {
@@ -415,6 +811,8 @@ const LocationTracker = () => {
                             <p className="text-[11px] text-slate-500 truncate mt-0.5">
                                 {permissionError ? (
                                     <span className="text-rose-600 font-medium">Permission required</span>
+                                ) : gpsWarning ? (
+                                    <span className="text-amber-600 font-medium">{gpsWarning}</span>
                                 ) : queueCount > 0 ? (
                                     <span className="text-amber-600 font-medium">Offline: {queueCount} fixes queued</span>
                                 ) : lastFix ? (

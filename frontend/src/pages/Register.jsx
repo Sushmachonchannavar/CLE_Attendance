@@ -2,15 +2,18 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import CleLogo from '../components/CleLogo';
-import { User, Phone, Landmark, BookOpen, ArrowRight, ShieldCheck, AlertCircle, RefreshCw, CheckCircle2, Briefcase } from 'lucide-react';
+import { User, Phone, Landmark, BookOpen, ArrowRight, ShieldCheck, AlertCircle, RefreshCw, CheckCircle2, Briefcase, Clock, ChevronDown } from 'lucide-react';
+import { CLE_INSTITUTES } from '../utils/institutes';
 
 const Register = () => {
     const [formData, setFormData] = useState({
         firstName: '',
         lastName: '',
+        instituteId: '',
         collegeName: '',
         departmentName: '',
         designation: '',
+        employmentType: '',
         mobile: ''
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -34,6 +37,11 @@ const Register = () => {
 
         if (!formData.firstName || formData.firstName.trim().length < 2) {
             setError('Please enter a valid first name (at least 2 characters).');
+            return;
+        }
+
+        if (!['Full-Time', 'Part-Time'].includes(formData.employmentType)) {
+            setError('Please select a valid Employment Type (Full-Time or Part-Time).');
             return;
         }
 
@@ -159,26 +167,39 @@ const Register = () => {
                         </div>
                     </div>
 
-                    {/* College Name */}
+                    {/* College / Institute Name */}
                     <div>
                         <label htmlFor="collegeName" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                            College / Institution Name
+                            Institute / College Name
                         </label>
                         <div className="relative flex items-center bg-slate-50 border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 focus-within:bg-white transition-all">
                             <span className="pl-3.5 pr-2 text-slate-400">
                                 <Landmark className="w-4 h-4" />
                             </span>
-                            <input
+                            <select
                                 id="collegeName"
-                                type="text"
-                                name="collegeName"
-                                className="w-full pr-3 py-3 bg-transparent text-slate-800 text-sm font-medium focus:outline-none placeholder:text-slate-400"
-                                value={formData.collegeName}
-                                onChange={handleChange}
-                                placeholder="e.g. CLE Society Institute of Technology"
+                                name="instituteId"
+                                className="w-full pr-3 py-3 bg-transparent text-slate-800 text-sm font-medium focus:outline-none"
+                                value={formData.instituteId}
+                                onChange={(e) => {
+                                    const selected = CLE_INSTITUTES.find((inst) => String(inst.id) === e.target.value);
+                                    setError('');
+                                    setFormData((prev) => ({
+                                        ...prev,
+                                        instituteId: e.target.value,
+                                        collegeName: selected ? selected.name : ''
+                                    }));
+                                }}
                                 required
                                 disabled={isSubmitting}
-                            />
+                            >
+                                <option value="">Select your CLE Society Institute</option>
+                                {CLE_INSTITUTES.map((inst) => (
+                                    <option key={inst.id} value={String(inst.id)}>
+                                        {inst.name}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
                     </div>
 
@@ -224,6 +245,33 @@ const Register = () => {
                                 placeholder="e.g. Assistant Professor / Lecturer"
                                 disabled={isSubmitting}
                             />
+                        </div>
+                    </div>
+
+                    {/* Employment Type */}
+                    <div>
+                        <label htmlFor="employmentType" className="block mb-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
+                            Employment Type
+                        </label>
+                        <div className="relative flex items-center bg-slate-50 border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 focus-within:bg-white transition-all">
+                            <span className="pl-3.5 pr-2 text-slate-400">
+                                <Clock className="w-4 h-4" />
+                            </span>
+                            <select
+                                id="employmentType"
+                                name="employmentType"
+                                data-testid="register-employment-type"
+                                className={`w-full pr-9 py-3 bg-transparent text-sm font-medium focus:outline-none appearance-none cursor-pointer ${formData.employmentType ? 'text-slate-800' : 'text-slate-400'}`}
+                                value={formData.employmentType}
+                                onChange={handleChange}
+                                required
+                                disabled={isSubmitting}
+                            >
+                                <option value="">Select Employment Type</option>
+                                <option value="Full-Time">Full-Time</option>
+                                <option value="Part-Time">Part-Time</option>
+                            </select>
+                            <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3.5" />
                         </div>
                     </div>
 

@@ -65,6 +65,9 @@ export const AuthProvider = ({ children }) => {
         // Listen for session expired events dispatched by API response interceptor
         const handleSessionExpired = (event) => {
             console.warn('[AUTH SESSION] Session expired or revoked:', event?.detail?.reason || 'Session ended');
+            window.dispatchEvent(new CustomEvent('punch-status-change', { detail: { punchedIn: false, logout: true } }));
+            localStorage.removeItem('cle_offline_location_queue');
+            localStorage.removeItem('cle_pending_auto_punch_out');
             localStorage.removeItem('token');
             localStorage.removeItem('refreshToken');
             localStorage.removeItem('user');
@@ -136,7 +139,12 @@ export const AuthProvider = ({ children }) => {
                 localStorage.setItem('user', JSON.stringify(res.data.user));
                 setUser(res.data.user);
             }
-            return { success: true, user: res.data.user };
+            return {
+                success: true,
+                user: res.data.user,
+                requiresInstituteSelection: Boolean(res.data.requiresInstituteSelection),
+                selectedInstitute: res.data.selectedInstitute || null
+            };
         } catch (error) {
             let errorMsg;
             if (error.response?.data) {
@@ -146,6 +154,32 @@ export const AuthProvider = ({ children }) => {
             } else {
                 errorMsg = "Unable to connect to authentication service to verify code.";
             }
+            return { success: false, error: errorMsg };
+        }
+    };
+
+    const selectInstitute = async (instituteId) => {
+        try {
+            const res = await api.post('/auth/select-institute', { instituteId });
+            if (res.data?.success && res.data?.user) {
+                try {
+                    sessionStorage.removeItem('cle_db_summary');
+                    sessionStorage.removeItem('cle_staff_count');
+                } catch {}
+                if (res.data.token) {
+                    localStorage.setItem('token', res.data.token);
+                }
+                localStorage.setItem('user', JSON.stringify(res.data.user));
+                setUser(res.data.user);
+                return {
+                    success: true,
+                    user: res.data.user,
+                    selectedInstitute: res.data.selectedInstitute || res.data.user.selectedInstitute || null
+                };
+            }
+            return { success: false, error: res.data?.error || 'Failed to select institute.' };
+        } catch (error) {
+            const errorMsg = error.response?.data?.error || error.message || 'Failed to select institute.';
             return { success: false, error: errorMsg };
         }
     };
@@ -161,6 +195,9 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = async () => {
+        window.dispatchEvent(new CustomEvent('punch-status-change', { detail: { punchedIn: false, logout: true } }));
+        localStorage.removeItem('cle_offline_location_queue');
+        localStorage.removeItem('cle_pending_auto_punch_out');
         try {
             const deviceId = getDeviceId();
             // Invalidate server session for this device and clear HTTP-only cookies
@@ -175,6 +212,9 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logoutAll = async () => {
+        window.dispatchEvent(new CustomEvent('punch-status-change', { detail: { punchedIn: false, logout: true } }));
+        localStorage.removeItem('cle_offline_location_queue');
+        localStorage.removeItem('cle_pending_auto_punch_out');
         try {
             await api.post('/auth/logout-all').catch(() => {});
         } finally {
@@ -211,6 +251,7 @@ export const AuthProvider = ({ children }) => {
             login, 
             register, 
             verifyOtp, 
+            selectInstitute,
             logout, 
             logoutAll,
             getSessions,

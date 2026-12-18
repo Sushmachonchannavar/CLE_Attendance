@@ -102,7 +102,11 @@ const Login = () => {
         try {
             const result = await verifyOtp(cleanPhone, cleanOtp, role);
             if (result.success) {
-                navigate('/dashboard', { replace: true });
+                if (result.requiresInstituteSelection) {
+                    navigate('/select-institute', { replace: true });
+                } else {
+                    navigate('/dashboard', { replace: true });
+                }
             } else {
                 setOtpError(result.error || 'Invalid OTP. Please try again.');
             }

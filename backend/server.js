@@ -129,7 +129,10 @@ app.get('/api/staff-count', auth, roleMiddleware(['admin', 'hoi', 'principal']),
 app.get('/api/staff', auth, roleMiddleware(['admin', 'hoi', 'principal']), reportController.getStaffList);
 
 app.post('/api/employee/location', auth, attendanceController.updateLocation);
-app.get('/api/admin/employee-locations', auth, roleMiddleware(['admin']), attendanceController.getEmployeeLocations);
+app.get('/api/admin/employee-locations', auth, roleMiddleware(['admin', 'hoi', 'principal']), attendanceController.getEmployeeLocations);
+app.get('/api/employee-locations', auth, roleMiddleware(['admin', 'hoi', 'principal']), attendanceController.getEmployeeLocations);
+app.get('/api/admin/employee-locations/:userId/history', auth, roleMiddleware(['admin', 'hoi', 'principal']), attendanceController.getEmployeeLocationHistory);
+app.get('/api/employee-locations/:userId/history', auth, roleMiddleware(['admin', 'hoi', 'principal']), attendanceController.getEmployeeLocationHistory);
 
 // Serve static APK download directory for institutional distribution
 const downloadsDir = path.resolve(__dirname, 'downloads');

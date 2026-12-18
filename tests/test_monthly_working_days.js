@@ -138,11 +138,12 @@ function startStaticServer() {
     );
     let principalSummary = null;
     reportController.getMonthlySummary(
-      { user: { id: 2, role: 'hoi' }, query: { month: String(testMonth), year: String(testYear) } },
+      { user: { id: 2, role: 'hoi', instituteId: 1 }, query: { month: String(testMonth), year: String(testYear) } },
       { status: () => ({ json: (b) => { principalSummary = b; } }), json: (b) => { principalSummary = b; } }
     );
 
-    assert.deepStrictEqual(adminSummary, principalSummary, 'Admin and Principal monthly summaries must be identical');
+    assert.deepStrictEqual(adminSummary.staffSummary, principalSummary.staffSummary, 'Admin and Principal monthly summaries must be identical');
+    assert.deepStrictEqual(adminSummary.dailyRecords, principalSummary.dailyRecords, 'Admin and Principal daily records must be identical');
     assert.strictEqual(adminSummary.daysInMonth, 29);
     assert.strictEqual(adminSummary.totalWorkingDays, 25);
 
@@ -200,7 +201,7 @@ function startStaticServer() {
     try {
       for (const roleUser of [
         { id: 155, name: 'System Administrator', phone: '9448378417', role: 'admin' },
-        { id: 2, name: 'Principal', phone: '7411666177', role: 'hoi' }
+        { id: 2, name: 'Principal', phone: '7411666177', role: 'hoi', instituteId: 1 }
       ]) {
         const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
         const page = await context.newPage();

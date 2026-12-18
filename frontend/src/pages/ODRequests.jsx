@@ -1,14 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import Layout from '../components/Layout';
 import ODAttachmentModal, { ODAttachmentActions, useODAttachmentViewer } from '../components/ODAttachmentModal';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
-import { FileText, CheckCircle, XCircle, Trash2, Calendar } from 'lucide-react';
+import { getODDateSummary, parseLocalYMDDate } from '../utils/date';
+import { getInstituteNameById } from '../utils/institutes';
+import { FileText, CheckCircle, XCircle, Trash2, Calendar, Landmark, ArrowLeftRight } from 'lucide-react';
 
 const ODRequests = () => {
     const { user } = useAuth();
     const userRole = user?.role?.toLowerCase();
     const isPrincipal = userRole === 'hoi' || userRole === 'principal';
+    const activeInstituteName = isPrincipal
+        ? (user?.selectedInstitute?.name || getInstituteNameById(user?.instituteId))
+        : null;
     const [ods, setOds] = useState([]);
     const [loading, setLoading] = useState(false);
     const [activeRoleFilter, setActiveRoleFilter] = useState('STAFF');
@@ -16,6 +22,7 @@ const ODRequests = () => {
     const { previewDoc, openAttachment, closeAttachment, downloadAttachment } = useODAttachmentViewer();
 
     const fetchOds = useCallback(async () => {
+        if (isPrincipal && !user?.instituteId) return;
         setLoading(true);
         try {
             const res = await api.get(`/requests/od/all?role=${activeRoleFilter}`);
@@ -26,7 +33,7 @@ const ODRequests = () => {
         } finally {
             setLoading(false);
         }
-    }, [activeRoleFilter]);
+    }, [activeRoleFilter, isPrincipal, user?.instituteId]);
 
     useEffect(() => {
         fetchOds();
@@ -62,7 +69,7 @@ const ODRequests = () => {
     };
 
     const handleDeleteRequest = async (id, date) => {
-        const applyDate = new Date(date);
+        const applyDate = parseLocalYMDDate(date) || new Date(date);
         const oneMonthAgo = new Date();
         oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
 
@@ -94,19 +101,36 @@ const ODRequests = () => {
         <Layout>
             {/* Header Banner */}
             <div className="mb-6 p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-blue-900 via-blue-800 to-slate-900 text-white shadow-xl shadow-blue-950/20 border border-blue-700/30 relative overflow-hidden">
-                <div className="relative z-10">
-                    <div className="flex items-center gap-2 mb-2">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
-                            <FileText className="w-3.5 h-3.5" />
-                            {isPrincipal ? 'Staff OD Verification' : 'Administrative Verification'}
-                        </span>
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-200 border border-blue-400/30">
+                                <FileText className="w-3.5 h-3.5" />
+                                {isPrincipal ? 'Staff OD Verification' : 'Administrative Verification'}
+                            </span>
+                            {isPrincipal && activeInstituteName && (
+                                <span data-testid="ods-active-institute" className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
+                                    <Landmark className="w-3.5 h-3.5" />
+                                    {activeInstituteName}
+                                </span>
+                            )}
+                        </div>
+                        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                            {isPrincipal ? 'Staff OD Requests' : 'OD Requests Management'}
+                        </h2>
+                        <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
+                            {isPrincipal ? 'Review and authorize faculty and staff official duty submissions' : 'Review, authorize, reject, or archive official duty submissions'}
+                        </p>
                     </div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                        {isPrincipal ? 'Staff OD Requests' : 'OD Requests Management'}
-                    </h2>
-                    <p className="text-blue-200/90 text-xs sm:text-sm mt-1">
-                        {isPrincipal ? 'Review and authorize faculty and staff official duty submissions' : 'Review, authorize, reject, or archive official duty submissions'}
-                    </p>
+                    {isPrincipal && (
+                        <Link
+                            to="/select-institute"
+                            className="self-start sm:self-auto px-3.5 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 rounded-2xl border border-cyan-300/30 text-cyan-100 text-xs font-bold flex items-center gap-2 transition-all"
+                        >
+                            <ArrowLeftRight className="w-4 h-4 text-cyan-300" />
+                            <span>Change Institute</span>
+                        </Link>
+                    )}
                 </div>
             </div>
 
@@ -153,6 +177,7 @@ const ODRequests = () => {
                         {ods.map((o) => {
                             const isPending = !o.status || o.status.toString().toLowerCase().trim() === 'pending';
                             const isActing = !!actionLoading[`od-${o.id}`];
+                            const dateSummary = getODDateSummary(o);
                             return (
                             <div
                                 key={o.id}
@@ -170,7 +195,12 @@ const ODRequests = () => {
                                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
                                         <div className="flex items-center gap-1.5 font-medium">
                                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                                            <span>Date: <strong>{o.date}</strong></span>
+                                            <span>
+                                                Dates: <strong>{dateSummary.rangeText}</strong>{' '}
+                                                <span className="ml-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                                                    {dateSummary.days} {dateSummary.days === 1 ? 'Day' : 'Days'}
+                                                </span>
+                                            </span>
                                         </div>
                                         <span>•</span>
                                         <div className="font-medium">

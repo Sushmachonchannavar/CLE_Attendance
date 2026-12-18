@@ -1,8 +1,9 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, MapPin, Calendar, FileText, BarChart, LogOut, X, User, Smartphone } from 'lucide-react';
+import { Home, MapPin, Calendar, FileText, BarChart, LogOut, X, User, Smartphone, Landmark, ArrowLeftRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import CleLogo from './CleLogo';
+import { getInstituteNameById } from '../utils/institutes';
 
 const Sidebar = ({ isOpen, toggleSidebar }) => {
     const { logout, user } = useAuth();
@@ -31,6 +32,7 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
         links.push({ name: 'Attendance', path: '/attendance', icon: MapPin });
         links.push({ name: 'Staff Leave Approvals', path: '/leave-requests', icon: Calendar });
         links.push({ name: 'Staff OD Approvals', path: '/od-requests', icon: FileText });
+        links.push({ name: 'Live GPS Tracking', path: '/admin/tracking', icon: MapPin });
         links.push({ name: 'Apply My Leave', path: '/leaves', icon: Calendar });
         links.push({ name: 'Apply My OD', path: '/od', icon: FileText });
         links.push({ name: 'Reports', path: '/reports', icon: BarChart });
@@ -50,6 +52,9 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
     links.push({ name: 'Mobile App', path: '/download', icon: Smartphone });
 
     const roleBadgeText = isPrincipal ? 'Principal / HOI' : isAdmin ? 'Administrator' : 'Faculty / Staff';
+    const activeInstituteName = isPrincipal
+        ? (user?.selectedInstitute?.name || getInstituteNameById(user?.instituteId) || 'No Institute Selected')
+        : null;
 
     return (
         <aside
@@ -85,6 +90,26 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
                         </span>
                     </div>
                 </div>
+                {isPrincipal && (
+                    <div className="mt-2.5 px-3 py-2 bg-slate-800/70 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex items-center gap-1.5">
+                            <Landmark className="w-3.5 h-3.5 text-[#00cccc] shrink-0" />
+                            <span data-testid="sidebar-active-institute" className="text-[11px] font-semibold text-slate-200 truncate" title={activeInstituteName}>
+                                {activeInstituteName}
+                            </span>
+                        </div>
+                        <Link
+                            to="/select-institute"
+                            data-testid="sidebar-change-institute-link"
+                            onClick={() => window.innerWidth < 768 && toggleSidebar && toggleSidebar()}
+                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-[#00cccc] hover:bg-[#00cccc]/15 rounded-lg transition-colors"
+                            title="Change Institute"
+                        >
+                            <ArrowLeftRight className="w-3 h-3" />
+                            <span>Change</span>
+                        </Link>
+                    </div>
+                )}
             </div>
 
             {/* Navigation Links */}

@@ -15,6 +15,14 @@ const {
     getDemoConfig
 } = require('../utils/demoAuth');
 const sessionManager = require('../utils/sessionManager');
+const {
+    getAllInstitutes,
+    getInstituteById,
+    resolveInstituteFromText,
+    resolveInstituteScope,
+    getUserInstituteId
+} = require('../utils/institutes');
+const { normalizeEmploymentType } = require('../utils/employmentType');
 
 // Institutional Administrator constant phone number (Real Admin)
 const ADMIN_CONSTANT_PHONE = (process.env.ADMIN_PHONE || '9448378417').trim();
@@ -177,7 +185,7 @@ exports.login = async (req, res) => {
 
 exports.register = (req, res) => {
     try {
-        const { firstName, lastName, mobile, collegeName, departmentName, designation, employeeId } = req.body;
+        const { firstName, lastName, mobile, collegeName, departmentName, designation, employmentType, employment_type, employeeId, instituteId } = req.body;
         
         // 1. Input validation
         if (!firstName || typeof firstName !== 'string' || firstName.trim().length < 2) {
@@ -219,6 +227,26 @@ exports.register = (req, res) => {
             ? designation.trim().slice(0, 100) 
             : 'Faculty Member';
 
+        const cleanEmploymentType = normalizeEmploymentType(
+            employmentType !== undefined ? employmentType : employment_type
+        );
+        if (!cleanEmploymentType) {
+            return res.status(400).json({ error: 'Employment Type is required. Please select Full-Time or Part-Time.' });
+        }
+
+        let resolvedInstituteId = null;
+        let finalCollege = cleanCollege;
+        if (instituteId !== undefined && instituteId !== null && instituteId !== '') {
+            const inst = getInstituteById(db, instituteId);
+            if (!inst) {
+                return res.status(400).json({ error: 'Invalid institute selected.' });
+            }
+            resolvedInstituteId = inst.id;
+            finalCollege = cleanCollege || inst.name;
+        } else if (cleanCollege) {
+            resolvedInstituteId = resolveInstituteFromText(cleanCollege);
+        }
+
         // 2. Conflict check (Never update an existing user; return 409 if exists)
         const withPlus91 = '+91' + tenDigits;
         const existing = db.prepare(`
@@ -233,10 +261,10 @@ exports.register = (req, res) => {
         }
 
         // 3. Insert new user strictly with status 'active' (auto-activated, no approval required)
-        db.prepare(`
-            INSERT INTO users (phone, name, college, department, designation, role, employee_id, status) 
-            VALUES (?, ?, ?, ?, ?, 'staff', ?, 'active')
-        `).run(tenDigits, fullName, cleanCollege, cleanDept, cleanDesignation, cleanEmpId);
+        const insertRes = db.prepare(`
+            INSERT INTO users (phone, name, college, department, designation, employment_type, role, employee_id, institute_id, status) 
+            VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, 'active')
+        `).run(tenDigits, fullName, finalCollege, cleanDept, cleanDesignation, cleanEmploymentType, cleanEmpId, resolvedInstituteId);
 
         // Commit immediately to disk and update recovery snapshot
         if (typeof db.checkpoint === 'function') db.checkpoint();
@@ -244,11 +272,24 @@ exports.register = (req, res) => {
             db.createBackup('registration').catch(() => {});
         }
 
-        console.log(`[AUTH] New user registration completed: ${fullName} (${tenDigits}, status: active)`);
+        console.log(`[AUTH] New user registration completed: ${fullName} (${tenDigits}, ${cleanEmploymentType}, status: active)`);
 
         return res.status(201).json({
             success: true,
-            message: 'Registration completed successfully! You can now log in using your registered mobile number.'
+            message: 'Registration completed successfully! You can now log in using your registered mobile number.',
+            user: {
+                id: insertRes.lastInsertRowid,
+                name: fullName,
+                phone: tenDigits,
+                college: finalCollege,
+                department: cleanDept,
+                designation: cleanDesignation,
+                employment_type: cleanEmploymentType,
+                employee_id: cleanEmpId,
+                institute_id: resolvedInstituteId,
+                role: 'staff',
+                status: 'active'
+            }
         });
     } catch (err) {
         console.error('Registration error:', err.stack || err.message || err);
@@ -358,13 +399,17 @@ exports.verify = async (req, res) => {
         console.error('[AUTH] Could not create session record:', sessionErr.message);
     }
 
+    const isPrincipalUser = ['hoi', 'principal'].includes((user.role || '').toLowerCase());
+
     // Generate JWT access token with session and device metadata
+    // Note: For Principal, selected institute begins null until explicit post-OTP institute selection
     const token = jwt.sign(
         { 
             id: user.id, 
             role: user.role, 
             employeeId: user.employee_id, 
             phone: user.phone,
+            instituteId: null,
             sessionId: sessionRecord ? sessionRecord.sessionId : null,
             deviceId: sessionRecord ? sessionRecord.deviceId : clientDeviceId
         }, 
@@ -382,11 +427,19 @@ exports.verify = async (req, res) => {
         console.warn('[AUTH] Could not set cookie headers:', cookieErr.message);
     }
 
+    const responseUser = {
+        ...user,
+        instituteId: null,
+        selectedInstitute: null
+    };
+
     res.json({ 
         token, 
         refreshToken: sessionRecord?.refreshToken || null,
         deviceId: sessionRecord?.deviceId || clientDeviceId,
-        user, 
+        user: responseUser, 
+        requiresInstituteSelection: isPrincipalUser,
+        selectedInstitute: null,
         success: true, 
         otpVerified: true, 
         message: 'Login successful' 
@@ -420,6 +473,12 @@ exports.refreshToken = async (req, res) => {
             });
         }
 
+        const isPrincipalRefresh = ['hoi', 'principal'].includes((result.user.role || '').toLowerCase());
+        const selectedInstitute = isPrincipalRefresh && result.selectedInstituteId
+            ? getInstituteById(db, result.selectedInstituteId)
+            : null;
+        const activeInstituteId = selectedInstitute ? selectedInstitute.id : null;
+
         // Generate newly refreshed JWT access token
         const token = jwt.sign(
             { 
@@ -427,6 +486,7 @@ exports.refreshToken = async (req, res) => {
                 role: result.user.role, 
                 employeeId: result.user.employee_id, 
                 phone: result.user.phone,
+                instituteId: activeInstituteId,
                 sessionId: result.sessionId,
                 deviceId: result.deviceId
             },
@@ -448,7 +508,13 @@ exports.refreshToken = async (req, res) => {
             token,
             refreshToken: result.newRefreshToken,
             deviceId: result.deviceId,
-            user: result.user
+            selectedInstitute,
+            requiresInstituteSelection: isPrincipalRefresh && !activeInstituteId,
+            user: {
+                ...result.user,
+                instituteId: activeInstituteId,
+                selectedInstitute
+            }
         });
     } catch (err) {
         console.error('[AUTH REFRESH] Error refreshing session:', err.stack || err.message || err);
@@ -458,13 +524,13 @@ exports.refreshToken = async (req, res) => {
 
 exports.verifyToken = (req, res) => {
     try {
-        let user = db.prepare('SELECT id, name, phone, role, college, department, designation, employee_id, status FROM users WHERE id = ?').get(req.user.id);
+        let user = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id, status FROM users WHERE id = ?').get(req.user.id);
         if (!user && req.user.employeeId) {
-            user = db.prepare('SELECT id, name, phone, role, college, department, designation, employee_id, status FROM users WHERE employee_id = ?').get(req.user.employeeId);
+            user = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id, status FROM users WHERE employee_id = ?').get(req.user.employeeId);
         }
         if (!user && req.user.phone) {
             const cleanPhone = req.user.phone.replace(/\D/g, '').slice(-10);
-            user = db.prepare('SELECT id, name, phone, role, college, department, designation, employee_id, status FROM users WHERE phone LIKE ?').get(`%${cleanPhone}%`);
+            user = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id, status FROM users WHERE phone LIKE ?').get(`%${cleanPhone}%`);
         }
         if (!user) {
             return res.status(401).json({ error: 'User account no longer exists.' });
@@ -472,12 +538,19 @@ exports.verifyToken = (req, res) => {
         if (user.status !== 'active' && user.status !== 'approved') {
             return res.status(403).json({ error: 'User account is not active.' });
         }
+        const isPrincipalUser = ['hoi', 'principal'].includes((user.role || '').toLowerCase());
+        const selectedInstitute = isPrincipalUser && req.user.instituteId
+            ? getInstituteById(db, req.user.instituteId)
+            : null;
+        const activeInstituteId = selectedInstitute ? selectedInstitute.id : null;
+
         const token = jwt.sign(
             { 
                 id: user.id, 
                 role: user.role, 
                 employeeId: user.employee_id, 
                 phone: user.phone,
+                instituteId: activeInstituteId,
                 sessionId: req.user.sessionId || null,
                 deviceId: req.user.deviceId || null
             },
@@ -486,7 +559,13 @@ exports.verifyToken = (req, res) => {
         );
         res.json({
             message: 'Token is valid',
-            user: user,
+            user: {
+                ...user,
+                instituteId: activeInstituteId,
+                selectedInstitute
+            },
+            selectedInstitute,
+            requiresInstituteSelection: isPrincipalUser && !activeInstituteId,
             token: token
         });
     } catch (err) {
@@ -599,53 +678,91 @@ exports.updateProfile = (req, res) => {
         }
 
         const userId = req.user.id;
-        const { name, department, college, designation } = req.body;
+        const requesterRole = (req.user.role || '').toString().toLowerCase().trim();
+        const isRequesterAdmin = requesterRole === 'admin';
+        const isRequesterPrincipal = requesterRole === 'hoi' || requesterRole === 'principal';
 
-        if (!name || typeof name !== 'string' || !name.trim()) {
-            return res.status(400).json({ error: 'Official Full Name is required.' });
+        const { name, department, college, designation, employmentType, employment_type } = req.body;
+        const hasEmploymentTypeField = employmentType !== undefined || employment_type !== undefined;
+        const rawEmploymentType = employmentType !== undefined ? employmentType : employment_type;
+
+        let normalizedEmploymentType = null;
+        if (hasEmploymentTypeField && rawEmploymentType !== null && String(rawEmploymentType).trim() !== '') {
+            normalizedEmploymentType = normalizeEmploymentType(String(rawEmploymentType));
+            if (!normalizedEmploymentType) {
+                return res.status(400).json({ error: 'Invalid Employment Type. Please select Full-Time or Part-Time.' });
+            }
         }
-
-        const trimmedName = name.trim();
-        const trimmedDepartment = typeof department === 'string' ? department.trim() : '';
-        const trimmedCollege = typeof college === 'string' ? college.trim() : '';
-        const trimmedDesignation = typeof designation === 'string' ? designation.trim() : null;
 
         // Find target user by id, employeeId, or phone
         let targetId = req.user.id;
-        if (req.user.role === 'admin' && req.body.targetUserId) {
+        const isUpdatingAnotherUser = Boolean(req.body.targetUserId && String(req.body.targetUserId) !== String(req.user.id));
+
+        if (isUpdatingAnotherUser) {
+            if (!isRequesterAdmin && !isRequesterPrincipal) {
+                return res.status(403).json({ error: 'Forbidden: Only Admin or Principal can update other staff records.' });
+            }
             targetId = req.body.targetUserId;
-        } else if (req.user.role === 'admin' && req.body.targetRole === 'hoi') {
+        } else if (isRequesterAdmin && req.body.targetRole === 'hoi') {
             const pUser = db.prepare("SELECT id FROM users WHERE LOWER(role) IN ('hoi', 'principal')").get();
             if (pUser) targetId = pUser.id;
         }
 
-        let targetUser = db.prepare('SELECT id, phone, role, employee_id FROM users WHERE id = ?').get(targetId);
-        if (!targetUser && req.user.employeeId) {
-            targetUser = db.prepare('SELECT id, phone, role, employee_id FROM users WHERE employee_id = ?').get(req.user.employeeId);
+        let targetUser = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id FROM users WHERE id = ?').get(targetId);
+        if (!targetUser && !isUpdatingAnotherUser && req.user.employeeId) {
+            targetUser = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id FROM users WHERE employee_id = ?').get(req.user.employeeId);
         }
-        if (!targetUser && req.user.phone) {
+        if (!targetUser && !isUpdatingAnotherUser && req.user.phone) {
             const cleanPhone = req.user.phone.replace(/\D/g, '').slice(-10);
-            targetUser = db.prepare('SELECT id, phone, role, employee_id FROM users WHERE phone LIKE ?').get(`%${cleanPhone}%`);
+            targetUser = db.prepare('SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id FROM users WHERE phone LIKE ?').get(`%${cleanPhone}%`);
         }
 
         if (!targetUser) {
             return res.status(404).json({ error: 'User account not found.' });
         }
 
+        if (isUpdatingAnotherUser && isRequesterPrincipal) {
+            const scope = resolveInstituteScope(db, req.user);
+            if (!scope.authorized) {
+                return res.status(scope.status).json({ error: scope.error, code: scope.code });
+            }
+            const targetInstId = getUserInstituteId(targetUser);
+            if (targetUser.role?.toLowerCase() !== 'staff' || targetInstId !== scope.instituteId) {
+                return res.status(403).json({ error: 'Forbidden: You can only update staff in your selected institute.' });
+            }
+        }
+
         targetId = targetUser.id;
 
-        if (designation !== undefined) {
+        const isPartialTargetUpdate = isUpdatingAnotherUser && name === undefined;
+        if (!isPartialTargetUpdate && (!name || typeof name !== 'string' || !name.trim())) {
+            return res.status(400).json({ error: 'Official Full Name is required.' });
+        }
+
+        const trimmedName = name !== undefined ? name.trim() : targetUser.name;
+        const trimmedDepartment = department !== undefined ? (typeof department === 'string' ? department.trim() : '') : (targetUser.department || '');
+        const trimmedCollege = college !== undefined ? (typeof college === 'string' ? college.trim() : '') : (targetUser.college || '');
+        const nextDesignation = designation !== undefined ? (typeof designation === 'string' ? designation.trim() : null) : targetUser.designation;
+        const nextEmploymentType = hasEmploymentTypeField
+            ? normalizedEmploymentType
+            : targetUser.employment_type;
+
+        const resolvedStaffInstituteId = targetUser.role?.toLowerCase() === 'staff'
+            ? resolveInstituteFromText(trimmedCollege)
+            : null;
+
+        if (targetUser.role?.toLowerCase() === 'staff' && resolvedStaffInstituteId) {
             db.prepare(`
                 UPDATE users 
-                SET name = ?, department = ?, college = ?, designation = ?
+                SET name = ?, department = ?, college = ?, designation = ?, employment_type = ?, institute_id = ?
                 WHERE id = ?
-            `).run(trimmedName, trimmedDepartment, trimmedCollege, trimmedDesignation, targetId);
+            `).run(trimmedName, trimmedDepartment, trimmedCollege, nextDesignation, nextEmploymentType, resolvedStaffInstituteId, targetId);
         } else {
             db.prepare(`
                 UPDATE users 
-                SET name = ?, department = ?, college = ?
+                SET name = ?, department = ?, college = ?, designation = ?, employment_type = ?
                 WHERE id = ?
-            `).run(trimmedName, trimmedDepartment, trimmedCollege, targetId);
+            `).run(trimmedName, trimmedDepartment, trimmedCollege, nextDesignation, nextEmploymentType, targetId);
         }
 
         // Force SQLite WAL checkpoint to ensure persistent write directly to database file
@@ -656,14 +773,35 @@ exports.updateProfile = (req, res) => {
         }
 
         const updatedUser = db.prepare(`
-            SELECT id, name, phone, role, college, department, designation, employee_id, status 
+            SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id, status 
             FROM users 
             WHERE id = ?
         `).get(targetId);
 
-        // Generate refreshed JWT token to keep client session fresh
+        if (isUpdatingAnotherUser) {
+            return res.json({
+                success: true,
+                message: 'Staff record updated successfully.',
+                user: updatedUser
+            });
+        }
+
+        const activeInstId = (updatedUser.role?.toLowerCase() === 'hoi' || updatedUser.role?.toLowerCase() === 'principal')
+            ? (req.user.instituteId || null)
+            : null;
+        const selectedInstitute = activeInstId ? getInstituteById(db, activeInstId) : null;
+
+        // Generate refreshed JWT token to keep client session fresh without dropping session/institute claims
         const token = jwt.sign(
-            { id: updatedUser.id, role: updatedUser.role, employeeId: updatedUser.employee_id, phone: updatedUser.phone },
+            {
+                id: updatedUser.id,
+                role: updatedUser.role,
+                employeeId: updatedUser.employee_id,
+                phone: updatedUser.phone,
+                instituteId: activeInstId,
+                sessionId: req.user.sessionId || null,
+                deviceId: req.user.deviceId || null
+            },
             getJwtSecret(),
             { expiresIn: '7d' }
         );
@@ -679,7 +817,11 @@ exports.updateProfile = (req, res) => {
         return res.json({
             success: true,
             message: 'Profile updated successfully',
-            user: updatedUser,
+            user: {
+                ...updatedUser,
+                instituteId: activeInstId,
+                selectedInstitute
+            },
             token
         });
     } catch (err) {
@@ -690,4 +832,89 @@ exports.updateProfile = (req, res) => {
 
 exports.ADMIN_CONSTANT_PHONE = ADMIN_CONSTANT_PHONE;
 exports.PRINCIPAL_CONSTANT_PHONE = PRINCIPAL_CONSTANT_PHONE;
+
+exports.getInstitutes = (req, res) => {
+    try {
+        const institutes = getAllInstitutes(db);
+        return res.json({ success: true, institutes });
+    } catch (err) {
+        console.error('Error fetching institutes:', err.message || err);
+        return res.status(500).json({ error: 'Failed to load institutes.' });
+    }
+};
+
+exports.selectInstitute = (req, res) => {
+    try {
+        const roleLower = (req.user?.role || '').toLowerCase();
+        if (roleLower !== 'hoi' && roleLower !== 'principal') {
+            return res.status(403).json({ error: 'Only Principal accounts can select an institute.' });
+        }
+
+        const rawInstituteId = req.body?.instituteId ?? req.body?.institute_id;
+        const institute = getInstituteById(db, rawInstituteId);
+        if (!institute) {
+            return res.status(400).json({ error: 'Invalid institute selected. Please choose a valid CLE Society institute.' });
+        }
+
+        // Persist selected_institute_id on the active authenticated session in SQLite
+        if (req.user.sessionId) {
+            const updateResult = db.prepare(`
+                UPDATE user_sessions
+                SET selected_institute_id = ?, last_active_at = datetime('now')
+                WHERE id = ? AND user_id = ? AND is_revoked = 0
+            `).run(institute.id, req.user.sessionId, req.user.id);
+
+            if (updateResult.changes === 0) {
+                return res.status(401).json({ error: 'Active session not found or revoked.', code: 'SESSION_INVALID' });
+            }
+            if (typeof db.checkpoint === 'function') db.checkpoint();
+        }
+
+        const user = db.prepare(
+            'SELECT id, name, phone, role, college, department, designation, employment_type, employee_id, institute_id, status FROM users WHERE id = ?'
+        ).get(req.user.id);
+
+        if (!user) {
+            return res.status(401).json({ error: 'User account not found.' });
+        }
+
+        const token = jwt.sign(
+            {
+                id: user.id,
+                role: user.role,
+                employeeId: user.employee_id,
+                phone: user.phone,
+                instituteId: institute.id,
+                sessionId: req.user.sessionId || null,
+                deviceId: req.user.deviceId || null
+            },
+            getJwtSecret(),
+            { expiresIn: '1d' }
+        );
+
+        try {
+            res.cookie('token', token, getAuthCookieOptions());
+        } catch (cookieErr) {
+            console.warn('[AUTH] Could not set cookie header:', cookieErr.message);
+        }
+
+        console.log(`[PRINCIPAL INSTITUTE] User ID ${user.id} bound session to institute ID ${institute.id} (${institute.name})`);
+
+        return res.json({
+            success: true,
+            message: `Switched to ${institute.name}`,
+            instituteId: institute.id,
+            selectedInstitute: institute,
+            token,
+            user: {
+                ...user,
+                instituteId: institute.id,
+                selectedInstitute: institute
+            }
+        });
+    } catch (err) {
+        console.error('Error selecting institute:', err.stack || err.message || err);
+        return res.status(500).json({ error: 'Failed to select institute.' });
+    }
+};
 

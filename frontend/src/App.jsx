@@ -10,41 +10,70 @@ import ODRequests from './pages/ODRequests';
 import Profile from './pages/Profile';
 import Attendance from './pages/Attendance';
 import LocationTracking from './pages/LocationTracking';
+import SelectInstitute from './pages/SelectInstitute';
 import LocationTracker from './components/LocationTracker';
 import DownloadApp from './pages/DownloadApp';
 import LoadingScreen from './components/LoadingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 
+const isPrincipalUser = (user) => {
+  const r = user?.role?.toLowerCase();
+  return r === 'hoi' || r === 'principal';
+};
+
 /**
  * Route guard that requires active authentication.
- * Protects dashboards and resources; redirects unauthenticated visitors to /login with replace.
+ * Principals must complete post-OTP institute selection before entering dashboard modules.
  */
 const PrivateRoute = ({ children }) => {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen message="Restoring secure session..." />;
-  return user ? children : <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (isPrincipalUser(user) && !user.instituteId) {
+    return <Navigate to="/select-institute" replace />;
+  }
+  return children;
+};
+
+/**
+ * Route guard for the Principal "Select Your Institute" step.
+ */
+const InstituteSelectionRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingScreen message="Verifying session..." />;
+  if (!user) return <Navigate to="/login" replace />;
+  return isPrincipalUser(user) ? children : <Navigate to="/dashboard" replace />;
 };
 
 /**
  * Route guard specifically for guest-only pages (e.g. /login, /register).
  * Protects against browser Back navigation into login while a valid session exists.
- * Redirects authenticated users directly to their appropriate dashboard with replace.
+ * Redirects authenticated users directly to their appropriate view with replace.
  */
 const PublicOnlyRoute = ({ children }) => {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen message="Verifying session..." />;
-  return user ? <Navigate to="/dashboard" replace /> : children;
+  if (!user) return children;
+  if (isPrincipalUser(user) && !user.instituteId) {
+    return <Navigate to="/select-institute" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
 };
 
 /**
- * Route guard that restricts administrative portals (live map tracking) to admin accounts only.
+ * Route guard for Live GPS Tracking (Admin accesses all institutes; Principal accesses selected institute).
  */
-const AdminRoute = ({ children }) => {
+const ManagementRoute = ({ children }) => {
   const { user, loading } = useAuth();
-  if (loading) return <LoadingScreen message="Verifying administrator access..." />;
+  if (loading) return <LoadingScreen message="Verifying access..." />;
   if (!user) return <Navigate to="/login" replace />;
-  return user.role?.toLowerCase() === 'admin' ? children : <Navigate to="/dashboard" replace />;
+  const r = user.role?.toLowerCase();
+  if (r === 'admin') return children;
+  if (r === 'hoi' || r === 'principal') {
+    return user.instituteId ? children : <Navigate to="/select-institute" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
 };
 
 function App() {
@@ -58,6 +87,14 @@ function App() {
           <Route path="/install" element={<DownloadApp />} />
           <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
           <Route path="/register" element={<PublicOnlyRoute><Register /></PublicOnlyRoute>} />
+          <Route
+            path="/select-institute"
+            element={
+              <InstituteSelectionRoute>
+                <SelectInstitute />
+              </InstituteSelectionRoute>
+            }
+          />
           <Route
             path="/dashboard"
             element={
@@ -141,9 +178,9 @@ function App() {
           <Route
             path="/admin/tracking"
             element={
-              <AdminRoute>
+              <ManagementRoute>
                 <LocationTracking />
-              </AdminRoute>
+              </ManagementRoute>
             }
           />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

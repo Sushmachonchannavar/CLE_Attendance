@@ -28,7 +28,8 @@ import {
     ShieldCheck,
     ArrowLeft,
     Mail,
-    BadgeCheck
+    BadgeCheck,
+    ChevronDown
 } from 'lucide-react';
 
 const Profile = () => {
@@ -40,7 +41,8 @@ const Profile = () => {
         name: '',
         college: '',
         department: '',
-        designation: ''
+        designation: '',
+        employmentType: ''
     });
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
@@ -147,7 +149,8 @@ const Profile = () => {
                         name: res.data.user.name || '',
                         college: res.data.user.college || '',
                         department: res.data.user.department || '',
-                        designation: res.data.user.designation || ''
+                        designation: res.data.user.designation || '',
+                        employmentType: res.data.user.employment_type || ''
                     });
                 }
             }
@@ -164,7 +167,8 @@ const Profile = () => {
                 name: user.name || '',
                 college: user.college || '',
                 department: user.department || '',
-                designation: user.designation || ''
+                designation: user.designation || '',
+                employmentType: user.employment_type || ''
             });
         }
     }, [user]);
@@ -187,7 +191,8 @@ const Profile = () => {
             name: user?.name || '',
             college: user?.college || '',
             department: user?.department || '',
-            designation: user?.designation || ''
+            designation: user?.designation || '',
+            employmentType: user?.employment_type || ''
         });
         setErrorMsg('');
         setSuccessMsg('');
@@ -200,7 +205,8 @@ const Profile = () => {
             name: user?.name || '',
             college: user?.college || '',
             department: user?.department || '',
-            designation: user?.designation || ''
+            designation: user?.designation || '',
+            employmentType: user?.employment_type || ''
         });
         setErrorMsg('');
         setIsEditing(false);
@@ -221,7 +227,8 @@ const Profile = () => {
                 name: trimmedName,
                 college: formData.college ? formData.college.trim() : '',
                 department: formData.department ? formData.department.trim() : '',
-                designation: formData.designation ? formData.designation.trim() : ''
+                designation: formData.designation ? formData.designation.trim() : '',
+                employment_type: formData.employmentType || ''
             });
 
             if (res.data?.token) {
@@ -236,7 +243,8 @@ const Profile = () => {
                     name: res.data.user.name || '',
                     college: res.data.user.college || '',
                     department: res.data.user.department || '',
-                    designation: res.data.user.designation || ''
+                    designation: res.data.user.designation || '',
+                    employmentType: res.data.user.employment_type || ''
                 });
             }
 
@@ -480,6 +488,29 @@ const Profile = () => {
                                     </span>
                                 </div>
 
+                                {/* Employment Type */}
+                                <div 
+                                    onClick={handleStartEdit}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && handleStartEdit()}
+                                    title="Click to edit Employment Type"
+                                    className="p-3.5 bg-slate-50/80 hover:bg-blue-50/60 hover:border-blue-300 rounded-2xl border border-slate-200/70 flex items-start justify-between gap-3 cursor-pointer transition-all group"
+                                >
+                                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                                        <Clock className="w-4 h-4 text-slate-400 group-hover:text-blue-600 mt-0.5 shrink-0 transition-colors" />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-blue-600 transition-colors">Employment Type</p>
+                                            <p data-testid="display-profile-employment-type" className="text-xs font-bold text-slate-800 mt-0.5 truncate">
+                                                {user?.employment_type || 'Not Specified'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <span className="p-1 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0">
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                    </span>
+                                </div>
+
                                 {/* College / Institution */}
                                 <div 
                                     onClick={handleStartEdit}
@@ -576,6 +607,28 @@ const Profile = () => {
                                             autoComplete="organization-title"
                                             className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-xl text-xs font-bold text-slate-800 outline-none transition"
                                         />
+                                    </div>
+                                </div>
+
+                                {/* Employment Type Select */}
+                                <div className="space-y-1">
+                                    <label htmlFor="profile-employment-type-select" className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                                        Employment Type
+                                    </label>
+                                    <div className="relative">
+                                        <select
+                                            id="profile-employment-type-select"
+                                            name="employmentType"
+                                            data-testid="profile-employment-type-select"
+                                            value={formData.employmentType || ''}
+                                            onChange={handleInputChange}
+                                            className="w-full px-3.5 pr-9 py-2.5 bg-slate-50 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-xl text-xs font-bold text-slate-800 outline-none transition appearance-none cursor-pointer"
+                                        >
+                                            <option value="">Select Employment Type</option>
+                                            <option value="Full-Time">Full-Time</option>
+                                            <option value="Part-Time">Part-Time</option>
+                                        </select>
+                                        <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                                     </div>
                                 </div>
 
