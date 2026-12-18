@@ -3,6 +3,13 @@ import { MapContainer, TileLayer, Marker, Popup, Polygon, Polyline, useMap } fro
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Maximize2, Users, Compass, Clock, MapPin, CheckCircle, ShieldAlert, Navigation, X } from 'lucide-react';
+import {
+    CAMPUS_LAT as FALLBACK_CAMPUS_LAT,
+    CAMPUS_LNG as FALLBACK_CAMPUS_LNG,
+    GEOFENCE_RADIUS_METERS as FALLBACK_RADIUS_METERS,
+    CAMPUS_GEOFENCE as FALLBACK_POLYGON,
+    getDistanceFromLatLonInMeters
+} from '../utils/geofence';
 
 // Distinct high-contrast color palette per staff member so trails and badges are distinguishable
 const STAFF_COLORS = [
@@ -20,21 +27,6 @@ export const getStaffTrailColor = (userId) => {
     const idx = Math.abs(Number(userId) || 0) % STAFF_COLORS.length;
     return STAFF_COLORS[idx];
 };
-
-// Distance calculation between two lat/lng points in meters (Haversine formula)
-function getDistanceMeters(lat1, lon1, lat2, lon2) {
-    const R = 6371e3; // Earth radius in meters
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-    const a =
-        Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-        Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-}
 
 // Calculate spiderfy radial positions around a center point (in meters)
 function getSpiderfyPositions(centerLat, centerLng, count) {
@@ -198,40 +190,14 @@ const campusCenterIcon = L.divIcon({
     popupAnchor: [0, -20]
 });
 
-// Campus Center & Geofence defaults
-const DEFAULT_LAT = 16.426026;
-const DEFAULT_LNG = 74.589250;
-const CAMPUS_LAT = import.meta.env.VITE_CAMPUS_LAT ? parseFloat(import.meta.env.VITE_CAMPUS_LAT) : DEFAULT_LAT;
-const CAMPUS_LNG = import.meta.env.VITE_CAMPUS_LNG ? parseFloat(import.meta.env.VITE_CAMPUS_LNG) : DEFAULT_LNG;
-
-const GEOFENCE_RADIUS_METERS = 300;
-const GEOFENCE_SCALE = GEOFENCE_RADIUS_METERS / 600;
-
-// Campus geofence polygon (12-point perimeter matching institutional boundary)
-const CAMPUS_GEOFENCE = [
-    { lat: CAMPUS_LAT + 0.005396 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.000000 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.002813 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.004872 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.000000 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.005626 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT - 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.004872 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT - 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.002813 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT - 0.005396 * GEOFENCE_SCALE, lng: CAMPUS_LNG + 0.000000 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT - 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.002813 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT - 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.004872 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.000000 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.005626 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.002698 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.004872 * GEOFENCE_SCALE },
-    { lat: CAMPUS_LAT + 0.004673 * GEOFENCE_SCALE, lng: CAMPUS_LNG - 0.002813 * GEOFENCE_SCALE }
-];
-
-const geofenceBounds = L.latLngBounds(CAMPUS_GEOFENCE.map(p => [p.lat, p.lng]));
-const defaultCenter = [CAMPUS_LAT, CAMPUS_LNG];
+const defaultGeofenceBounds = L.latLngBounds(FALLBACK_POLYGON.map(p => [p.lat, p.lng]));
 
 // Tile configuration - Defaulting to free OpenStreetMap without API key requirements
 const MAP_TILE_URL = import.meta.env.VITE_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAP_ATTRIBUTION = import.meta.env.VITE_MAP_ATTRIBUTION || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 // Map controller to handle initial framing and user selection without reset-jitter on polling
-const MapController = ({ selectedStaff, focusTrigger, onResetReady }) => {
+const MapController = ({ selectedStaff, focusTrigger, onResetReady, geofenceBounds }) => {
     const map = useMap();
     const initializedRef = useRef(false);
 
@@ -241,7 +207,7 @@ const MapController = ({ selectedStaff, focusTrigger, onResetReady }) => {
             map.fitBounds(geofenceBounds, { padding: [35, 35], maxZoom: 17 });
             initializedRef.current = true;
         }
-    }, [map]);
+    }, [map, geofenceBounds]);
 
     // Provide reset view callback to parent
     useEffect(() => {
@@ -250,7 +216,7 @@ const MapController = ({ selectedStaff, focusTrigger, onResetReady }) => {
                 map.fitBounds(geofenceBounds, { padding: [35, 35], maxZoom: 17 });
             });
         }
-    }, [map, onResetReady]);
+    }, [map, onResetReady, geofenceBounds]);
 
     // Fly to selected staff ONLY when user initiates a selection
     useEffect(() => {
@@ -270,24 +236,53 @@ const MapController = ({ selectedStaff, focusTrigger, onResetReady }) => {
 
 const AdminMapDashboard = ({
     staffList = [],
+    geofenceConfig = null,
+    isHistorical = false,
     selectedEmployeeId = null,
     selectedTrailOverride = null,
     onSelectEmployee = () => {},
     onClearSelection = () => {},
     focusTrigger = 0
 }) => {
+    const campusLat = Number.isFinite(Number(geofenceConfig?.lat)) ? Number(geofenceConfig.lat) : FALLBACK_CAMPUS_LAT;
+    const campusLng = Number.isFinite(Number(geofenceConfig?.lng)) ? Number(geofenceConfig.lng) : FALLBACK_CAMPUS_LNG;
+    const radiusMeters = Number.isFinite(Number(geofenceConfig?.radiusMeters)) ? Number(geofenceConfig.radiusMeters) : FALLBACK_RADIUS_METERS;
+    const activePolygon = Array.isArray(geofenceConfig?.polygon) && geofenceConfig.polygon.length >= 3
+        ? geofenceConfig.polygon
+        : FALLBACK_POLYGON;
+    const activeBounds = useMemo(
+        () => L.latLngBounds(activePolygon.map(p => [p.lat, p.lng])) || defaultGeofenceBounds,
+        [activePolygon]
+    );
+    const defaultCenter = useMemo(() => [campusLat, campusLng], [campusLat, campusLng]);
+
     const [expandedClusterIds, setExpandedClusterIds] = useState(new Set());
     const resetViewRef = useRef(null);
     const markerRefs = useRef({});
 
-    // Filter valid coordinates
+    // Never place markers inside campus for GPS-unavailable, stale, or inaccurate live devices
+    const unverifiedStaffCount = useMemo(() => {
+        if (isHistorical) return 0;
+        return (staffList || []).filter(s => {
+            const st = s.effectiveState || s.locationState;
+            return st === 'LOCATION_UNAVAILABLE' || st === 'LOCATION_STALE' || (s.isTracking && s.stale);
+        }).length;
+    }, [staffList, isHistorical]);
+
+    // Filter valid coordinates (excluding stale/unavailable live trackers)
     const validStaff = useMemo(() => {
         return (staffList || []).filter(s => {
+            if (!isHistorical) {
+                const st = s.effectiveState || s.locationState;
+                if (st === 'LOCATION_UNAVAILABLE' || st === 'LOCATION_STALE' || (s.isTracking && s.stale)) {
+                    return false;
+                }
+            }
             const lat = parseFloat(s.latitude);
             const lng = parseFloat(s.longitude);
             return !isNaN(lat) && !isNaN(lng) && !(lat === 0 && lng === 0);
         });
-    }, [staffList]);
+    }, [staffList, isHistorical]);
 
     // Identify selected staff record
     const selectedStaff = useMemo(() => {
@@ -315,7 +310,7 @@ const AdminMapDashboard = ({
 
                 const lat2 = parseFloat(other.latitude);
                 const lng2 = parseFloat(other.longitude);
-                const dist = getDistanceMeters(lat1, lng1, lat2, lng2);
+                const dist = getDistanceFromLatLonInMeters(lat1, lng1, lat2, lng2);
 
                 if (dist <= CLUSTER_THRESHOLD_METERS) {
                     group.push(other);
@@ -497,9 +492,20 @@ const AdminMapDashboard = ({
                         {staff.accuracy !== null && staff.accuracy !== undefined && (
                             <div className="flex items-center justify-between">
                                 <span className="font-semibold text-slate-400">GPS Accuracy:</span>
-                                <span className="font-mono text-slate-800">±{Math.round(staff.accuracy)}m</span>
+                                <span className={`font-mono ${Number(staff.accuracy) > 80 ? 'text-amber-600 font-bold' : 'text-slate-800'}`}>
+                                    ±{Math.round(staff.accuracy)}m{Number(staff.accuracy) > 80 ? ' (Coarse Wi-Fi/Cell)' : ''}
+                                </span>
                             </div>
                         )}
+
+                        <div className="flex items-center justify-between">
+                            <span className="font-semibold text-slate-400">Distance from Campus:</span>
+                            <span className="font-mono font-bold text-slate-800">
+                                {staff.distanceFromCampusMeters != null
+                                    ? staff.distanceFromCampusMeters
+                                    : Math.round(getDistanceFromLatLonInMeters(lat, lng, campusLat, campusLng))}m / {radiusMeters}m
+                            </span>
+                        </div>
 
                         {/* Coordinates Footer */}
                         <div className="pt-2 mt-2 border-t border-slate-100 text-[10px] font-mono text-slate-400 flex flex-col gap-0.5">
@@ -533,6 +539,15 @@ const AdminMapDashboard = ({
         <div className="flex-1 relative z-0 h-full w-full">
             {/* Floating Quick Action Overlay */}
             <div className="absolute top-4 right-4 z-[400] flex flex-col gap-2 pointer-events-auto">
+                {unverifiedStaffCount > 0 && (
+                    <div
+                        data-testid="map-unverified-gps-badge"
+                        className="px-3 py-1.5 bg-amber-50/95 text-amber-800 text-[11px] font-bold rounded-xl shadow-md border border-amber-300 backdrop-blur-sm flex items-center gap-1.5"
+                    >
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>{unverifiedStaffCount} Location Stale / Unavailable</span>
+                    </div>
+                )}
                 <button
                     onClick={() => {
                         if (resetViewRef.current) resetViewRef.current();
@@ -577,6 +592,7 @@ const AdminMapDashboard = ({
                 <MapController
                     selectedStaff={selectedStaff}
                     focusTrigger={focusTrigger}
+                    geofenceBounds={activeBounds}
                     onResetReady={(fn) => {
                         resetViewRef.current = fn;
                     }}
@@ -584,7 +600,7 @@ const AdminMapDashboard = ({
 
                 {/* Campus Geofence Perimeter Polygon */}
                 <Polygon
-                    positions={CAMPUS_GEOFENCE.map(p => [p.lat, p.lng])}
+                    positions={activePolygon.map(p => [p.lat, p.lng])}
                     pathOptions={{
                         color: '#1e40af',
                         fillColor: '#3b82f6',
@@ -594,13 +610,13 @@ const AdminMapDashboard = ({
                 />
 
                 {/* Campus Center Landmark Marker */}
-                <Marker position={[CAMPUS_LAT, CAMPUS_LNG]} icon={campusCenterIcon}>
+                <Marker position={[campusLat, campusLng]} icon={campusCenterIcon}>
                     <Popup className="rounded-2xl">
                         <div className="p-1 text-xs">
                             <h5 className="font-extrabold text-slate-900 text-sm">CLE Society Campus Center</h5>
-                            <p className="text-slate-500 mt-1">Institutional Geofence Origin (Radius 300m)</p>
+                            <p className="text-slate-500 mt-1">Institutional Geofence Origin (Radius {radiusMeters}m)</p>
                             <p className="text-[10px] font-mono text-slate-400 mt-1">
-                                {CAMPUS_LAT.toFixed(6)}, {CAMPUS_LNG.toFixed(6)}
+                                {campusLat.toFixed(6)}, {campusLng.toFixed(6)}
                             </p>
                         </div>
                     </Popup>

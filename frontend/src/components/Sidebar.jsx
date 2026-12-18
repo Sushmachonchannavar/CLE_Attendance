@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, MapPin, Calendar, FileText, BarChart, LogOut, X, User, Smartphone, Landmark, ArrowLeftRight } from 'lucide-react';
+import { Home, MapPin, Calendar, FileText, BarChart, LogOut, X, User, Smartphone, Landmark, ArrowLeftRight, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import CleLogo from './CleLogo';
 import { getInstituteNameById } from '../utils/institutes';
@@ -42,6 +42,7 @@ const Sidebar = ({ isOpen, toggleSidebar }) => {
         links.push({ name: 'Staff OD Approvals', path: '/od-requests', icon: FileText });
         links.push({ name: 'Location Tracking', path: '/admin/tracking', icon: MapPin });
         links.push({ name: 'Reports', path: '/reports', icon: BarChart });
+        links.push({ name: 'Security Audit', path: '/admin/security', icon: ShieldCheck });
     } else {
         links.push({ name: 'Attendance', path: '/attendance', icon: MapPin });
         links.push({ name: 'My Leave Applications', path: '/leaves', icon: Calendar });

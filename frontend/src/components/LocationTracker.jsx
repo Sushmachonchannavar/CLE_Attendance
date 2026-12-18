@@ -20,11 +20,30 @@ const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
 const OFFLINE_QUEUE_KEY = 'cle_offline_location_queue';
 const PENDING_AUTO_PUNCH_OUT_KEY = 'cle_pending_auto_punch_out';
 const MAX_QUEUE_SIZE = 100;
-const ACCURACY_THRESHOLD_METERS = 300; // Reject unusable >300m noise
+const ACCURACY_THRESHOLD_METERS = 100; // Reject coarse >100m Wi-Fi/cell-tower readings
 const AUTO_EXIT_MAX_ACCURACY_METERS = 80; // Require accurate GPS readings to confirm geofence exit
 const MIN_MOVEMENT_METERS = 5;
 const HEARTBEAT_INTERVAL_MS = 30000;
 const RETRY_INTERVAL_MS = 5000;
+const MAX_CLIENT_FIX_AGE_MS = 5 * 60 * 1000;
+
+const generateRequestId = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const lastReportedSecurityEvents = {};
+const reportClientSecurityEvent = ({ eventType, reason, accuracy = null, context = 'LocationTracker' }) => {
+    const now = Date.now();
+    if (lastReportedSecurityEvents[eventType] && now - lastReportedSecurityEvents[eventType] < 30000) {
+        return;
+    }
+    lastReportedSecurityEvents[eventType] = now;
+    if (!localStorage.getItem('token')) return;
+    api.post('/security/client-event', { eventType, reason, accuracy, context }).catch(() => {});
+};
 
 const getDistance = getDistanceFromLatLonInMeters;
 
@@ -201,7 +220,8 @@ const LocationTracker = () => {
                 accuracy: pending.accuracy ?? null,
                 isAutoExit: true,
                 eventTimestamp: pending.eventTimestamp,
-                isOfflineRetry: Boolean(pending.isOfflineRetry)
+                isOfflineRetry: Boolean(pending.isOfflineRetry),
+                requestId: pending.requestId || generateRequestId()
             };
             const res = await postAuthorizedJson('/attendance/auto-punch-out', payload);
             finalizeAutoPunchOut(
@@ -337,7 +357,8 @@ const LocationTracker = () => {
                 accuracy: cleanAccuracy,
                 eventTimestamp: timestamp,
                 isAutoExit: true,
-                isOfflineRetry: !navigator.onLine
+                isOfflineRetry: !navigator.onLine,
+                requestId: generateRequestId()
             });
         }
         flushPendingAutoPunchOut();
@@ -345,14 +366,49 @@ const LocationTracker = () => {
 
     // Process a new incoming location reading (movement telemetry strictly inside campus + immediate exit stop outside)
     const handleNewLocation = useCallback(
-        async (lat, lng, accuracy, rawTimestamp, { forceHeartbeat = false } = {}) => {
+        async (lat, lng, accuracy, rawTimestamp, { forceHeartbeat = false, isMock = false } = {}) => {
             if (!isPunchedInRef.current) return;
 
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6)) {
+                reportClientSecurityEvent({
+                    eventType: 'STALE_OR_REPLAY_GPS',
+                    reason: 'Invalid or Null Island client GPS reading discarded.'
+                });
+                return;
+            }
 
-            // Discard readings with excessive GPS noise (> 300m)
+            if (isMock) {
+                setGpsWarning('Simulated GPS provider detected. Live tracking suspended.');
+                reportClientSecurityEvent({
+                    eventType: 'SIMULATED_GPS_SUSPECT',
+                    reason: 'Device reported simulated/mock location provider.'
+                });
+                isPunchedInRef.current = false;
+                stopTracking();
+                return;
+            }
+
+            // Reject stale cached timestamps older than MAX_CLIENT_FIX_AGE_MS
+            const rawMs = typeof rawTimestamp === 'number'
+                ? rawTimestamp
+                : (rawTimestamp ? Date.parse(rawTimestamp) : NaN);
+            if (Number.isFinite(rawMs) && Date.now() - rawMs > MAX_CLIENT_FIX_AGE_MS) {
+                setGpsWarning('Old or cached GPS reading ignored. Waiting for fresh location fix...');
+                reportClientSecurityEvent({
+                    eventType: 'STALE_OR_REPLAY_GPS',
+                    reason: 'Client rejected stale cached GPS timestamp before transmission.'
+                });
+                return;
+            }
+
+            // Discard coarse/inaccurate GPS fixes (> 100m, e.g. Wi-Fi/cell-tower fallback)
             if (accuracy && accuracy > ACCURACY_THRESHOLD_METERS) {
-                setGpsWarning(`Low GPS precision (±${Math.round(accuracy)}m). Waiting for clearer fix...`);
+                setGpsWarning(`Inaccurate GPS signal (±${Math.round(accuracy)}m). Location unavailable until clearer fix.`);
+                reportClientSecurityEvent({
+                    eventType: 'GPS_ACCURACY_LOW',
+                    reason: `Inaccurate GPS precision (±${Math.round(accuracy)}m) safely ignored.`,
+                    accuracy
+                });
                 return;
             }
 
@@ -394,7 +450,7 @@ const LocationTracker = () => {
                 return;
             }
 
-            const point = { lat, lng, accuracy: cleanAccuracy, timestamp };
+            const point = { lat, lng, accuracy: cleanAccuracy, timestamp, requestId: generateRequestId() };
 
             // If offline, queue meaningful inside-campus movements
             if (!navigator.onLine) {
@@ -505,8 +561,16 @@ const LocationTracker = () => {
                         if (error) {
                             if (error.code === 'NOT_AUTHORIZED') {
                                 setPermissionError('Background location permission denied. Tap Settings to allow "All the time".');
+                                reportClientSecurityEvent({
+                                    eventType: 'GPS_PERMISSION_DENIED',
+                                    reason: 'Native background location permission denied.'
+                                });
                             } else {
                                 setGpsWarning(error.message || 'GPS location error');
+                                reportClientSecurityEvent({
+                                    eventType: 'GPS_UNAVAILABLE',
+                                    reason: error.message || 'Native GPS location unavailable.'
+                                });
                             }
                             return;
                         }
@@ -516,7 +580,8 @@ const LocationTracker = () => {
                                 location.latitude,
                                 location.longitude,
                                 location.accuracy,
-                                location.time
+                                location.time,
+                                { isMock: Boolean(location.isMock || location.simulated) }
                             );
                         }
                     }
@@ -561,10 +626,25 @@ const LocationTracker = () => {
                         console.warn(`Web watch error (highAccuracy=${useHighAccuracy}):`, err.message);
                         if (err.code === 1) {
                             setPermissionError('Location permission denied. Enable location access in browser settings.');
+                            reportClientSecurityEvent({
+                                eventType: 'GPS_PERMISSION_DENIED',
+                                reason: 'Browser geolocation permission denied during live duty watch.'
+                            });
                             stopTracking();
                         } else if (useHighAccuracy && (err.code === 2 || err.code === 3)) {
+                            if (err.code === 2) {
+                                reportClientSecurityEvent({
+                                    eventType: 'GPS_UNAVAILABLE',
+                                    reason: 'High-accuracy GPS position unavailable; falling back to network location.'
+                                });
+                            }
                             setGpsWarning('High-accuracy GPS slow indoors — using Wi-Fi/cellular positioning.');
                             attachWebWatch(false);
+                        } else if (err.code === 2) {
+                            reportClientSecurityEvent({
+                                eventType: 'GPS_UNAVAILABLE',
+                                reason: 'Geolocation position unavailable during active tracking.'
+                            });
                         }
                     },
                     {
@@ -589,7 +669,22 @@ const LocationTracker = () => {
                             const { latitude, longitude, accuracy } = pos.coords;
                             handleNewLocation(latitude, longitude, accuracy, pos.timestamp, { forceHeartbeat: true });
                         },
-                        () => {},
+                        (hbErr) => {
+                            if (hbErr?.code === 1) {
+                                setPermissionError('Location permission denied. Enable location access in browser settings.');
+                                reportClientSecurityEvent({
+                                    eventType: 'GPS_PERMISSION_DENIED',
+                                    reason: 'Browser geolocation permission denied during heartbeat check.'
+                                });
+                                stopTracking();
+                            } else if (hbErr?.code === 2) {
+                                setGpsWarning('GPS signal unavailable. Location marked unavailable.');
+                                reportClientSecurityEvent({
+                                    eventType: 'GPS_UNAVAILABLE',
+                                    reason: 'Geolocation unavailable during active duty heartbeat.'
+                                });
+                            }
+                        },
                         { enableHighAccuracy: highAccuracyRef.current, maximumAge: 0, timeout: 12000 }
                     );
                 }
@@ -634,8 +729,16 @@ const LocationTracker = () => {
                 isVerifyingStartRef.current = false;
                 if (err?.code === 1) {
                     setPermissionError('Location permission denied. Enable location access to verify campus presence.');
+                    reportClientSecurityEvent({
+                        eventType: 'GPS_PERMISSION_DENIED',
+                        reason: 'Browser denied geolocation permission when verifying campus presence.'
+                    });
                 } else {
                     setGpsWarning(err?.message || 'Unable to acquire fresh GPS fix for campus verification.');
+                    reportClientSecurityEvent({
+                        eventType: 'GPS_UNAVAILABLE',
+                        reason: err?.message || 'Unable to acquire fresh GPS fix during duty tracking.'
+                    });
                 }
                 return;
             } finally {
@@ -648,7 +751,12 @@ const LocationTracker = () => {
         }
 
         if (verifiedFix.accuracy && verifiedFix.accuracy > ACCURACY_THRESHOLD_METERS) {
-            setGpsWarning(`Low GPS precision (±${Math.round(verifiedFix.accuracy)}m). Tracking paused until clearer fix.`);
+            setGpsWarning(`Inaccurate GPS precision (±${Math.round(verifiedFix.accuracy)}m). Tracking paused until clearer fix.`);
+            reportClientSecurityEvent({
+                eventType: 'GPS_ACCURACY_LOW',
+                reason: `Start tracking blocked due to coarse GPS accuracy (±${Math.round(verifiedFix.accuracy)}m).`,
+                accuracy: verifiedFix.accuracy
+            });
             return;
         }
 

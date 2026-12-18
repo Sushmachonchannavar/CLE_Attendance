@@ -10,6 +10,7 @@ import ODRequests from './pages/ODRequests';
 import Profile from './pages/Profile';
 import Attendance from './pages/Attendance';
 import LocationTracking from './pages/LocationTracking';
+import SecurityAudit from './pages/SecurityAudit';
 import SelectInstitute from './pages/SelectInstitute';
 import LocationTracker from './components/LocationTracker';
 import DownloadApp from './pages/DownloadApp';
@@ -74,6 +75,16 @@ const ManagementRoute = ({ children }) => {
     return user.instituteId ? children : <Navigate to="/select-institute" replace />;
   }
   return <Navigate to="/dashboard" replace />;
+};
+
+/**
+ * Route guard strictly limited to Society Administrators (Principals & Staff denied).
+ */
+const AdminOnlyRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingScreen message="Verifying administrator access..." />;
+  if (!user) return <Navigate to="/login" replace />;
+  return user.role?.toLowerCase() === 'admin' ? children : <Navigate to="/dashboard" replace />;
 };
 
 function App() {
@@ -181,6 +192,14 @@ function App() {
               <ManagementRoute>
                 <LocationTracking />
               </ManagementRoute>
+            }
+          />
+          <Route
+            path="/admin/security"
+            element={
+              <AdminOnlyRoute>
+                <SecurityAudit />
+              </AdminOnlyRoute>
             }
           />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

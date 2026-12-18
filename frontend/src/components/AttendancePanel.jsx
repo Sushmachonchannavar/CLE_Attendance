@@ -77,6 +77,13 @@ const RecenterMap = ({ coords }) => {
     return null;
 };
 
+const generateRequestId = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `punch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
 const DUTY_START_HOUR = 9;   // 9:00 AM
 const LATE_THRESHOLD_MINUTE = 20; // After 9:20 AM is late
 
@@ -101,14 +108,20 @@ const AttendancePanel = () => {
     const [isLocating, setIsLocating] = useState(false);
 
     const locationTimestampRef = useRef(0);
+    const MAX_GPS_ACCURACY_METERS = 100;
 
     const applyLocationFix = useCallback((position) => {
         const { latitude, longitude, accuracy } = position.coords;
+        const cleanAcc = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : 0;
         locationTimestampRef.current = Date.now();
-        setLocation({ lat: latitude, lng: longitude, accuracy: accuracy || 0 });
+        setLocation({ lat: latitude, lng: longitude, accuracy: cleanAcc });
         const dist = getDistanceFromLatLonInMeters(latitude, longitude, CAMPUS_LAT, CAMPUS_LNG);
         setDistance(dist);
-        setError('');
+        if (cleanAcc > MAX_GPS_ACCURACY_METERS) {
+            setError(`Inaccurate GPS signal (±${Math.round(cleanAcc)}m). Move outdoors or enable High Accuracy device GPS instead of Wi-Fi/network location.`);
+        } else {
+            setError('');
+        }
         setIsLocating(false);
     }, []);
 
@@ -178,8 +191,22 @@ const AttendancePanel = () => {
                     errMsg = isEmbed
                         ? 'Location blocked in in-app browser. Tap the ⋮ menu in the top corner and choose "Open in Chrome" or "Open in Browser".'
                         : 'Location permission denied. Click the 🔒 lock icon in the address bar and select "Allow" for location.';
+                    if (localStorage.getItem('token')) {
+                        api.post('/security/client-event', {
+                            eventType: 'GPS_PERMISSION_DENIED',
+                            reason: 'Staff denied browser GPS permission on attendance check.',
+                            context: 'AttendancePanel'
+                        }).catch(() => {});
+                    }
                 } else if (err.code === 2) {
                     errMsg = 'Location position unavailable. Ensure GPS/Location is enabled in device settings and try moving near a window.';
+                    if (localStorage.getItem('token')) {
+                        api.post('/security/client-event', {
+                            eventType: 'GPS_UNAVAILABLE',
+                            reason: 'GPS signal unavailable during attendance location check.',
+                            context: 'AttendancePanel'
+                        }).catch(() => {});
+                    }
                 } else if (err.code === 3) {
                     errMsg = 'Location request timed out. Tap "Sync GPS Coordinate Lock" below to retry.';
                 }
@@ -303,6 +330,10 @@ const AttendancePanel = () => {
 
         try {
             const freshLoc = await getFreshCoordinates(true);
+            if (Number.isFinite(Number(freshLoc.accuracy)) && Number(freshLoc.accuracy) > MAX_GPS_ACCURACY_METERS) {
+                setError(`Inaccurate GPS (±${Math.round(freshLoc.accuracy)}m). Enable precise device GPS before punching in.`);
+                return;
+            }
             if (!status?.punchedIn && !isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
                 setError('Punch-in rejected: current fresh GPS reading is outside the campus boundary.');
                 return;
@@ -310,7 +341,9 @@ const AttendancePanel = () => {
             const res = await api.post('/attendance/punch', {
                 lat: freshLoc.lat,
                 lng: freshLoc.lng,
-                accuracy: freshLoc.accuracy
+                accuracy: freshLoc.accuracy,
+                timestamp: new Date().toISOString(),
+                requestId: generateRequestId()
             });
             setMsg(res.data.message);
             if (res.data?.record) {
@@ -349,6 +382,11 @@ const AttendancePanel = () => {
 
         try {
             const freshLoc = await getFreshCoordinates(true);
+            if (Number.isFinite(Number(freshLoc.accuracy)) && Number(freshLoc.accuracy) > MAX_GPS_ACCURACY_METERS) {
+                setError(`Inaccurate GPS (±${Math.round(freshLoc.accuracy)}m). Enable precise device GPS before requesting punch-in OTP.`);
+                setSendingOtp(false);
+                return;
+            }
             if (!isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
                 setError('Cannot authorize Punch-In: fresh GPS reading is outside the campus circular geofence.');
                 setSendingOtp(false);
@@ -378,6 +416,11 @@ const AttendancePanel = () => {
 
         try {
             const freshLoc = await getFreshCoordinates(true);
+            if (Number.isFinite(Number(freshLoc.accuracy)) && Number(freshLoc.accuracy) > MAX_GPS_ACCURACY_METERS) {
+                setOtpErrorText(`Inaccurate GPS (±${Math.round(freshLoc.accuracy)}m). Move to an open area for a precise GPS fix.`);
+                setLoading(false);
+                return;
+            }
             if (!isInsideCampusGeofence(freshLoc.lat, freshLoc.lng).isInside) {
                 setOtpErrorText('Punch-In blocked: your current fresh GPS position is outside the campus circular geofence.');
                 setLoading(false);
@@ -388,7 +431,9 @@ const AttendancePanel = () => {
                 otp: otpInput,
                 lat: freshLoc.lat,
                 lng: freshLoc.lng,
-                accuracy: freshLoc.accuracy
+                accuracy: freshLoc.accuracy,
+                timestamp: new Date().toISOString(),
+                requestId: generateRequestId()
             });
 
             if (res.data.success) {
@@ -417,7 +462,8 @@ const AttendancePanel = () => {
         </div>
     );
 
-    const isInside = location !== null && isInsideCampusGeofence(location.lat, location.lng).isInside;
+    const isAccuracyAcceptable = location !== null && (!Number.isFinite(Number(location.accuracy)) || Number(location.accuracy) <= MAX_GPS_ACCURACY_METERS);
+    const isInside = location !== null && isAccuracyAcceptable && isInsideCampusGeofence(location.lat, location.lng).isInside;
     const isNearby = distance !== null && Math.round(distance) <= PRIVACY_RADIUS_METERS;
 
     const getPunchStatus = () => {
@@ -563,11 +609,13 @@ const AttendancePanel = () => {
                                 <Radio className="w-4 h-4 text-blue-500" />
                                 Geofence Status:
                             </span>
-                            <span className={`font-bold px-2.5 py-0.5 rounded-full uppercase text-[10px] ${isInside
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-rose-100 text-rose-800 border border-rose-200'
+                            <span className={`font-bold px-2.5 py-0.5 rounded-full uppercase text-[10px] ${!isAccuracyAcceptable && location
+                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                : isInside
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-200'
                                 }`}>
-                                {isInside ? 'Inside Campus' : 'Outside Campus'}
+                                {!location ? 'Location Unavailable' : !isAccuracyAcceptable ? `Location Inaccurate (±${Math.round(location.accuracy)}m)` : isInside ? 'Inside Campus' : 'Outside Campus'}
                             </span>
                         </div>
 

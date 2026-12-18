@@ -21,6 +21,7 @@ const LocationTracking = () => {
     const [viewFilter, setViewFilter] = useState('active'); // 'active' | 'completed' | 'all'
     const [employees, setEmployees] = useState([]);
     const [completedEmployees, setCompletedEmployees] = useState([]);
+    const [geofenceConfig, setGeofenceConfig] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
@@ -38,6 +39,9 @@ const LocationTracking = () => {
             if (res.data.success) {
                 setEmployees(res.data.employees || []);
                 setCompletedEmployees(res.data.completedEmployees || []);
+                if (res.data.geofence) {
+                    setGeofenceConfig(res.data.geofence);
+                }
                 setError('');
             }
         } catch (err) {
@@ -116,6 +120,27 @@ const LocationTracking = () => {
         return diffMs > 120000;
     };
 
+    const resolveEffectiveState = (emp) => {
+        if (isHistorical) {
+            return emp.isInsideCampus ? 'TRACKING_STOPPED' : 'OUTSIDE_CAMPUS';
+        }
+        if (!emp.isInsideCampus || emp.locationState === 'OUTSIDE_CAMPUS') return 'OUTSIDE_CAMPUS';
+        const acc = emp.accuracy !== undefined && emp.accuracy !== null ? Number(emp.accuracy) : null;
+        if (
+            emp.locationState === 'LOCATION_UNAVAILABLE' ||
+            emp.latitude === null ||
+            emp.longitude === null ||
+            (acc !== null && Number.isFinite(acc) && acc > 100)
+        ) {
+            return 'LOCATION_UNAVAILABLE';
+        }
+        if (emp.locationState === 'LOCATION_STALE' || Boolean(emp.stale) || (emp.isTracking && isStale(emp.timestamp))) {
+            return 'LOCATION_STALE';
+        }
+        if (emp.isTracking) return 'INSIDE_CAMPUS';
+        return 'TRACKING_STOPPED';
+    };
+
     // Determine base list for map/sidebar according to date & active/completed mode
     const baseList = isHistorical
         ? employees
@@ -131,18 +156,30 @@ const LocationTracking = () => {
         (emp.employeeId || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
 
-    // Compute status counts (only inside & tracking count as live; outside/stopped separated clearly)
-    const activeCount = employees.length;
-    const insideCount = employees.filter(e => e.isInsideCampus).length;
-    const outsideStoppedEmployees = completedEmployees.filter(e => !e.isInsideCampus || e.trackingStatus === 'outside_stopped');
-    const outsideCount = outsideStoppedEmployees.length + (activeCount - insideCount);
-
     // Attach processed fields
-    const processedEmployees = filteredEmployees.map(emp => ({
-        ...emp,
-        lastUpdatedText: getRelativeTime(emp.timestamp),
-        stale: emp.isTracking ? isStale(emp.timestamp) : false
-    }));
+    const processedEmployees = filteredEmployees.map(emp => {
+        const effectiveState = resolveEffectiveState(emp);
+        const staleFlag = effectiveState === 'LOCATION_STALE' || Boolean(emp.stale);
+        return {
+            ...emp,
+            effectiveState,
+            lastUpdatedText: getRelativeTime(emp.timestamp),
+            lastUpdatedFormatted: emp.timestamp
+                ? new Date(emp.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                : 'Unavailable',
+            stale: staleFlag
+        };
+    });
+
+    // Compute status counts strictly from verified live inside vs outside/stale/unavailable
+    const evaluatedLive = employees.map(emp => ({ emp, effectiveState: resolveEffectiveState(emp) }));
+    const insideCount = evaluatedLive.filter(x => x.effectiveState === 'INSIDE_CAMPUS').length;
+    const activeCount = insideCount;
+    const outsideStoppedEmployees = completedEmployees.filter(e => !e.isInsideCampus || e.trackingStatus === 'outside_stopped');
+    const unavailableOrStaleCount = evaluatedLive.filter(
+        x => x.effectiveState === 'LOCATION_UNAVAILABLE' || x.effectiveState === 'LOCATION_STALE'
+    ).length;
+    const outsideCount = outsideStoppedEmployees.length + unavailableOrStaleCount;
 
     const selectedEmployeeObj = processedEmployees.find(e => e.userId === selectedEmployeeId) || null;
     const activeTrailPoints = selectedEmployeeObj
@@ -368,24 +405,34 @@ const LocationTracking = () => {
                                                 )}
                                             </div>
                                             <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                                                !emp.isInsideCampus
+                                                emp.effectiveState === 'OUTSIDE_CAMPUS'
                                                     ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                                    : emp.isTracking
-                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                                    : (emp.effectiveState === 'LOCATION_UNAVAILABLE' || emp.effectiveState === 'LOCATION_STALE')
+                                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                        : emp.effectiveState === 'INSIDE_CAMPUS'
+                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                            : 'bg-slate-100 text-slate-700 border-slate-200'
                                             }`}>
-                                                {!emp.isInsideCampus
+                                                {emp.effectiveState === 'OUTSIDE_CAMPUS'
                                                     ? 'OUTSIDE CAMPUS'
-                                                    : emp.isTracking
-                                                        ? 'INSIDE CAMPUS'
-                                                        : 'TRACKING STOPPED'}
+                                                    : emp.effectiveState === 'LOCATION_UNAVAILABLE'
+                                                        ? 'LOCATION UNAVAILABLE'
+                                                        : emp.effectiveState === 'LOCATION_STALE'
+                                                            ? 'LOCATION STALE'
+                                                            : emp.effectiveState === 'INSIDE_CAMPUS'
+                                                                ? 'INSIDE CAMPUS'
+                                                                : 'TRACKING STOPPED'}
                                             </span>
                                         </div>
                                         <div className="flex justify-between items-center text-[11px] text-slate-500 font-mono mb-2">
                                             <span>ID: {emp.employeeId}</span>
-                                            {emp.latitude && emp.longitude && (
+                                            {emp.effectiveState === 'LOCATION_UNAVAILABLE' || emp.effectiveState === 'LOCATION_STALE' ? (
+                                                <span className="text-[10px] text-amber-700 font-sans font-semibold">
+                                                    {emp.effectiveState === 'LOCATION_UNAVAILABLE' ? 'No accurate live fix' : 'Awaiting fresh GPS'}
+                                                </span>
+                                            ) : emp.latitude != null && emp.longitude != null && (
                                                 <span className="text-[10px] text-slate-400">
-                                                    {emp.isTracking && emp.isInsideCampus ? 'Live' : 'Last Known'}: {parseFloat(emp.latitude).toFixed(4)}, {parseFloat(emp.longitude).toFixed(4)}
+                                                    {emp.effectiveState === 'INSIDE_CAMPUS' ? 'Live' : 'Last Known'}: {parseFloat(emp.latitude).toFixed(4)}, {parseFloat(emp.longitude).toFixed(4)}
                                                 </span>
                                             )}
                                         </div>
@@ -394,15 +441,23 @@ const LocationTracking = () => {
                                             <div className="flex items-center gap-1">
                                                 <Clock className="w-3 h-3" />
                                                 <span className={`font-semibold ${
-                                                    !emp.isTracking || !emp.isInsideCampus
+                                                    emp.effectiveState === 'OUTSIDE_CAMPUS'
                                                         ? 'text-rose-600 font-bold'
-                                                        : emp.stale
-                                                            ? 'text-amber-600 font-bold'
-                                                            : 'text-emerald-700'
+                                                        : (emp.effectiveState === 'LOCATION_UNAVAILABLE' || emp.effectiveState === 'LOCATION_STALE')
+                                                            ? 'text-amber-700 font-bold'
+                                                            : emp.effectiveState === 'INSIDE_CAMPUS'
+                                                                ? 'text-emerald-700'
+                                                                : 'text-slate-600'
                                                 }`}>
-                                                    {emp.isTracking && emp.isInsideCampus
-                                                        ? (emp.stale ? `Stale: ${emp.lastUpdatedText}` : `Live: ${emp.lastUpdatedText}`)
-                                                        : `TRACKING STOPPED (${emp.lastUpdatedText})`}
+                                                    {emp.effectiveState === 'INSIDE_CAMPUS'
+                                                        ? `Updated: ${emp.lastUpdatedFormatted} (${emp.lastUpdatedText})`
+                                                        : emp.effectiveState === 'LOCATION_UNAVAILABLE'
+                                                            ? `LOCATION UNAVAILABLE (${emp.lastUpdatedFormatted})`
+                                                            : emp.effectiveState === 'LOCATION_STALE'
+                                                                ? `LOCATION STALE (${emp.lastUpdatedText})`
+                                                                : emp.effectiveState === 'OUTSIDE_CAMPUS'
+                                                                    ? `TRACKING STOPPED • ${emp.lastUpdatedFormatted} (${emp.lastUpdatedText})`
+                                                                    : `Updated: ${emp.lastUpdatedFormatted} (${emp.lastUpdatedText})`}
                                                 </span>
                                             </div>
                                             <span>
@@ -441,6 +496,8 @@ const LocationTracking = () => {
                         ) : (
                             <AdminMapDashboard
                                 staffList={processedEmployees}
+                                geofenceConfig={geofenceConfig}
+                                isHistorical={isHistorical}
                                 selectedEmployeeId={selectedEmployeeId}
                                 selectedTrailOverride={selectedTrailHistory}
                                 onSelectEmployee={(userId) => {
